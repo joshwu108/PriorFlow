@@ -1,0 +1,38 @@
+{
+  "patient": {
+    "name": "Alex Rivera",
+    "first_name": "Alex",
+    "last_name": "Rivera",
+    "dob": "1990-02-03",
+    "mrn": "MRN-AUTO-20260301143024"
+  },
+  "insurance": {
+    "payer": "Aetna",
+    "member_id": "M-123",
+    "bin": "123456",
+    "pcn": "ADV",
+    "rx_group": "RX1",
+    "plan_name": null
+  },
+  "diagnosis": {
+    "icd10": "M06.9",
+    "description": "Rheumatoid arthritis"
+  },
+  "medication": {
+    "name": "Humira",
+    "ndc": null,
+    "dose": "40mg",
+    "frequency": "q2w"
+  },
+  "procedure": null,
+  "prior_therapies": [],
+  "labs": {},
+  "imaging": {},
+  "provider": {
+    "name": "Dr. Smith",
+    "npi": "1234567890",
+    "practice": "Unknown Practice",
+    "phone": "5551112222",
+    "fax": "5551113333"
+  }
+}
