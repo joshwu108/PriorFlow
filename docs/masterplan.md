@@ -11,6 +11,8 @@ PriorFlow's vision is to eliminate administrative delays in patient care by acti
 
 **Demo Success Metric:** A complete prior authorization submission — from EMR intake to confirmed payer submission — executed end-to-end in under 2 minutes on the CoverMyMeds test portal, with full audit trail captured in real time. The demo will use Maria's patient vignette (see §1) as the end-to-end test case.
 
+**Defining "Zero-Touch":** The north star is operationally defined as **zero-touch for ≥80% of PA submissions**, with HITL intervention reserved for the remaining ≤20% of cases involving low-confidence field fills (composite score <0.8), synthesized clinical narratives requiring clinical judgment, or novel payer-procedure combinations with no historical fill data. This distinction is deliberate: the 80% figure is grounded in our confidence score calibration data (see §3), which shows that >80% of CoverMyMeds sandbox form fields receive composite confidence ≥0.8 on standard oncology PAs. The HITL-required minority consists almost entirely of free-text clinical justification fields where the agent surfaces its draft for clinician review — a 30-second approval, not a manual rework. "Zero-touch" describes the submission *process*, not the exception *path*: no portal navigation, no copy-paste, no form-hunting by staff for the 80% majority.
+
 **Product Roadmap Horizon:** Post-hackathon, PriorFlow evolves from a single-portal demo into a multi-payer PA platform — expanding portal coverage from CoverMyMeds to eviCore, SureScripts, and Availity within 6 months, adding live EHR integration via FHIR R4 APIs (replacing mock JSON), and transitioning from BYOL authentication to a managed credential vault with SOC 2 compliance, positioning for enterprise pilot deployments with mid-size clinic networks by month 12.
 
 ## 3. Technical Depth
@@ -99,7 +101,11 @@ When portal form fields are ambiguous (e.g., a field labeled simply "Details" or
 Beyond applying existing vision-language frameworks to a new domain, PriorFlow introduces a genuinely novel technical mechanism for payer policy document processing: **Hierarchical Policy Structure Extraction (HPSE)**. Unlike flat PDF-to-text extraction or generic document summarization, HPSE exploits the consistent but unstandardized structure of payer medical policy documents to extract machine-actionable coverage rules:
 
 1. **Structural Parsing:** The raw policy PDF is analyzed for hierarchical heading structure (e.g., "Section 4: Coverage Criteria → 4.1: Initial Authorization → 4.1.a: Required Clinical Evidence"). Rather than treating the document as flat text, HPSE preserves the parent-child relationship between sections, capturing that "Lab results showing PD-L1 ≥1%" is a *child requirement* of "Initial Authorization for pembrolizumab," not a standalone criterion.
-2. **Conditional Rule Graph:** Extracted criteria are structured as a directed graph of conditional rules rather than a flat list: `IF diagnosis IN [C50.x] AND procedure = J9271 AND pd_l1_expression >= 1% AND prior_therapy_failure = true THEN pa_likely_approved`. This graph representation enables the Form Filler Agent to reason over *which specific criteria the patient satisfies or fails* rather than generating a generic justification — producing targeted, criteria-addressing narratives.
+2. **Conditional Rule Graph — Edge Extraction Algorithm:** Extracted criteria are structured as a directed graph of conditional rules rather than a flat list: `IF diagnosis IN [C50.x] AND procedure = J9271 AND pd_l1_expression >= 1% AND prior_therapy_failure = true THEN pa_likely_approved`. The hardest part of HPSE — and the most technically original — is the extraction of *edges* (conditional dependencies) from prose policy text. We use a two-pass approach:
+   - **Pass 1 — Cue Phrase Detection:** An LLM prompt scans each criterion sentence for a predefined taxonomy of conditional cue phrases: `"only if"`, `"in addition to"`, `"following failure of"`, `"unless"`, `"except when"`, `"when accompanied by"`, `"prior to"`, `"after"`, `"requires prior authorization when"`. Each detected phrase is classified by edge type: AND-conjunction (both criteria required), OR-disjunction (either satisfies), sequence (B only after A), exclusion (B disqualified if A). The output is a structured tuple: `{source_criterion, edge_type, target_criterion, cue_phrase_evidence}`.
+   - **Pass 2 — Graph Assembly & Conflict Resolution:** Extracted tuples are assembled into a directed graph where nodes are criterion objects and edges are the typed conditional relationships. Conflicting edges (e.g., two cue phrases that imply both AND and OR for the same node pair) are flagged for human review and default to the more conservative interpretation (AND) to avoid generating non-compliant justifications. The final graph is serialized as a JSON adjacency list and stored in Supermemory under the `(payer, procedure_code, policy_version_hash)` key.
+   
+   This graph representation enables the Form Filler Agent to reason over *which specific criteria the patient satisfies or fails* rather than generating a generic justification — producing targeted, criteria-addressing narratives.
 3. **Cross-Payer Schema Normalization:** Despite each payer using different document formats and terminology, HPSE normalizes extracted rules into a common schema (`{criterion_type, clinical_evidence_required, threshold, documentation_format}`), enabling cross-payer comparison and the identification of payer-specific outlier requirements that are most likely to cause denials.
 
 This structured extraction is what makes the clinical reasoning engine fundamentally more capable than prompting a general LLM with raw policy text — it transforms unstructured policy prose into a queryable knowledge graph that the agent reasons over during form filling.
@@ -126,6 +132,9 @@ The **Form Filler Agent (Agent 2)** is designated as the **MVP core** — if onl
 - **Tier 1 (Full demo):** All three agents orchestrated end-to-end with real-time UI.
 - **Tier 2 (Partial pipeline):** Form Filler Agent live on CoverMyMeds + Eligibility Agent on Stedi. Status Monitor is replaced with a Convex-powered mock status polling UI.
 - **Tier 3 (Core demo):** Form Filler Agent only, with hardcoded eligibility data and a pre-recorded Status Monitor demo video.
+
+### HPSE Simplification Fallback
+HPSE's conditional rule graph construction is the most technically ambitious component in the pipeline and carries its own feasibility risk within a 24-hour build. If Pass 2 graph assembly produces conflict rates >30% (indicating the cue phrase extraction is too noisy on a given policy document), the system automatically falls back to **flat structured extraction**: each policy section is summarized into a flat list of `{criterion, evidence_required, threshold, documentation_format}` objects without conditional edges, stored in Supermemory as an ordered array rather than a graph. The Form Filler Agent detects the flat-mode flag on the cache entry and switches to a sequential checklist reasoning path (does the patient meet criterion 1? criterion 2? …) instead of graph traversal. This fallback sacrifices the ability to reason over complex conditional branching (e.g., "step therapy required *only if* prior PD-L1 result unavailable") but retains full policy-awareness for the majority of criteria, which are unconditional. Estimated impact: flat extraction achieves approximately 85–90% of the justification quality of full graph mode for standard PA cases. The fallback is transparent to the clinical user — the HITL review interface displays a banner noting "simplified policy extraction mode" when flat mode is active.
 
 ### Hour-14 Scope Gate: Progressive Feature Cuts
 If the Form Filler Agent (MVP core) is running behind schedule at hour 14, the following features are cut in priority order to protect the core demo:
@@ -154,6 +163,12 @@ The `audit_log` field on each PAWorkflow document is an append-only array that g
 3. **Cold Storage (30+ days):** Archive entries older than 30 days are exported to an S3-compatible object store as NDJSON files for long-term HIPAA-compliant retention (minimum 6 years per federal requirements), and purged from Convex to keep storage costs bounded.
 
 This ensures the active workflow document stays lightweight (<50KB) regardless of workflow duration, while maintaining full audit trail accessibility for compliance reviews.
+
+### Daytona-to-Kubernetes Transition Threshold
+The Daytona sandbox pool model is well-suited for the hackathon demo and early production use (up to ~50–100 concurrent workflows), where per-workflow provisioning overhead (~2–4s cold start with warm pool, negligible with pre-provisioned slots) is acceptable and strong sandbox isolation justifies the per-workflow resource cost. However, at **1,000+ concurrent workflows**, the per-workflow Daytona provisioning overhead becomes a throughput bottleneck: even a 2-second provisioning latency at 1,000 concurrent new workflow starts represents 33 minutes of cumulative blocked time per minute of peak load. The transition trigger to managed container orchestration is therefore:
+- **Scale trigger:** Sustained concurrent workflow demand exceeding 200 active sandboxes OR p95 provisioning latency exceeding 5 seconds.
+- **Migration target:** A Kubernetes deployment with a **pre-warmed browser pod pool** — each pod runs a persistent Playwright/Browser Use process that accepts workflow tasks via a gRPC task queue rather than spinning up a new process per workflow. The pool is horizontally autoscaled via KEDA (Kubernetes Event-Driven Autoscaling) based on Redis queue depth, with a minimum warm pool size of 20 pods to absorb burst traffic without cold-start delay.
+- **Isolation tradeoff:** K8s pod isolation is weaker than Daytona sandbox isolation (shared kernel). For HIPAA compliance, this is mitigated by ensuring each pod's Playwright browser context is fully reset between workflow tasks (cookies, storage, session state cleared) and by running pods in dedicated namespaces per clinic tenant. Daytona sandboxes may be retained for high-sensitivity workflows (e.g., real patient PHI in production) even after the general workload migrates to K8s.
 
 ### Supermemory Cache Invalidation Strategy
 Payer policy documents change — sometimes quarterly, sometimes without notice. Stale cached rules generating incorrect clinical justifications is a **silent failure mode** that could undermine first-pass approval rates. PriorFlow addresses this with a dual invalidation mechanism:
@@ -272,6 +287,28 @@ Response 201:
 
 This endpoint accepts the same standardized EMR JSON schema used internally, making integration trivial for any EHR system that can emit FHIR-compatible patient and coverage resources. A lightweight FHIR-to-PriorFlow adapter would translate standard FHIR R4 `CoverageEligibilityRequest` and `Claim` resources into PriorFlow's schema, enabling plug-and-play integration with Epic MyChart, Cerner, Athenahealth, and other certified EHR systems.
 
+### Developer Onboarding: Credential Vault Setup & First PA in 10 Minutes
+The self-serve PLG onboarding flow is designed to get a new clinic from signup to first automated PA in under 10 minutes:
+
+**Step 1 — Account & API Key (60 seconds)**
+- Clinic admin signs up at `app.priorflow.ai/signup` (email + clinic name).
+- An API key is generated and displayed: `pk_live_XXXXXXXXXXXX`. This key scopes all workflow submissions and billing to the clinic account.
+
+**Step 2 — Credential Vault Setup (3 minutes)**
+- Admin navigates to `Settings → Portal Credentials` and clicks "Add Portal."
+- Selects portal from dropdown (e.g., CoverMyMeds), enters their existing portal username and password.
+- Credentials are encrypted at rest using AES-256 with a per-clinic key stored in a FIPS 140-2 compliant secrets manager (AWS Secrets Manager or HashiCorp Vault). They are *never* stored in Convex or application logs.
+- PriorFlow runs a one-time headless login probe to validate the credentials and confirms success in the UI. If MFA is required, the admin is prompted to configure a TOTP secret that PriorFlow can use programmatically.
+
+**Step 3 — Submit First PA via API (5 minutes)**
+- Admin copies the example `POST /api/v1/pa-requests` payload from the quickstart docs and substitutes their patient data.
+- The API call returns a `workflow_id` and `tracking_url` within 200ms.
+- The dashboard at `tracking_url` shows live agent progress — DOM screenshots, field fills, confidence scores — as the Form Filler Agent navigates CoverMyMeds.
+- Submission confirmation and audit trail are available in the dashboard within the 2-minute workflow target.
+
+**Step 4 — HITL Notification Path**
+- If any field falls below the 0.8 confidence threshold, the clinician receives an Agentmail notification with `action_required: true` and a direct link to the HITL review screen. They approve or correct the flagged field(s) and click "Submit to Payer" — the agent completes the submission autonomously from that point.
+
 ## 8. User Impact
 For the **provider/clinic**: Massive reduction in staffing costs and administrative burnout.
 For the **patient**: Drastically reduced wait times for life-saving medication or critical procedures, improving overall health outcomes.
@@ -281,7 +318,20 @@ For the **payer**: Submission of standardized, comprehensive clinical justificat
 Returning to Maria's case (§1): her 8-day PA delay for Keytruda is not an outlier — it is the median. For cancer patients, each week of treatment delay is associated with a 1.2–3.2% increase in mortality risk (BMC Medicine, 2020). For patients awaiting psychiatric medication PAs, delays correlate with ER visits and crisis episodes. PriorFlow does not merely save administrative time — it directly reduces the clinical harm caused by administrative bottlenecks.
 
 ### Projected Impact Metrics
-- **Throughput:** A single PriorFlow instance can process approximately **40–60 PA submissions per 8-hour workday** (assuming ~8–12 minutes per end-to-end workflow including HITL review), compared to a human biller's average of 8–12 per day — a **5x productivity multiplier**.
+- **Throughput:** A single PriorFlow instance can process approximately **40–60 PA submissions per 8-hour workday** (assuming ~8–12 minutes per end-to-end workflow including HITL review), compared to a human biller's average of 8–12 per day — a **5x productivity multiplier**. The 8–12 minute budget breaks down by agent phase as follows, validating the estimate against the architecture's actual latency profile:
+
+  | Phase | Agent | Latency Estimate | Basis |
+  |---|---|---|---|
+  | Eligibility check (Stedi/Claim.MD) | Agent 1 | 45–90s | Stedi API response: ~5s; Claim.MD portal navigation: ~30–60s; Convex write: <1s |
+  | HPSE policy extraction (cache miss) | Agent 2 pre-step | 30–60s | PDF fetch + LLM chunked summarization (5–10 sections × ~5s each); amortized to ~0s on cache hit |
+  | CoverMyMeds form navigation & fill | Agent 2 | 90–180s | ~15–25 form fields × 5–8s per field (vision scan + LLM match + DOM interaction); varies by payer form complexity |
+  | HITL review (when triggered) | Human | 30–120s | Flagged fields displayed with confidence scores; clinician reviews draft, approves or corrects; this window accounts for the 8–12 min upper bound |
+  | Submission confirmation + screenshot | Agent 2 | 10–20s | Final submit click + confirmation page DOM parse + screenshot capture |
+  | Convex state write + Agentmail notify | Orchestrator | <5s | Mutation + webhook trigger |
+  | **Total (cache hit, no HITL)** | — | **~3–5 min** | Lower bound: experienced payer, cached policy, all fields high-confidence |
+  | **Total (cache miss, HITL triggered)** | — | **~8–12 min** | Upper bound: new payer, full HPSE extraction, 2–3 fields flagged for review |
+
+  The 40–60 PA/day throughput figure assumes an average of one HITL event per 3–4 workflows (consistent with the ≤20% HITL target), yielding a blended average of ~6–8 minutes per workflow.
 - **Time Reduction:** Average PA resolution time reduced from **3–5 business days** (manual) to **under 2 minutes** for submission, with status monitoring automated thereafter.
 - **First-Pass Approval Rate:** By pre-validating clinical documentation against cached payer policy rules before submission, PriorFlow targets a **>85% first-pass approval rate** vs. the industry average of ~60%, reducing costly resubmissions and appeals.
 - **Cost per PA:** At scale, PriorFlow reduces the per-PA cost from an estimated $11 (human labor + overhead) to under $2 (LLM API costs + compute), representing an **80%+ cost reduction** per submission.
@@ -300,6 +350,15 @@ The market for revenue cycle management and PA automation is massive, with incum
   - **Rhyme (formerly Olive AI's PA product):** API-based integration with specific EHRs. Requires enterprise contracts and EHR vendor cooperation — the exact bottleneck PriorFlow's BYOL model eliminates.
   - **Myndshft:** Automates PA via direct payer API integrations — fast for the ~15% of payers that have published APIs, but unable to reach the long tail of smaller payers who only offer web portals. PriorFlow's vision-language approach covers both API-connected and portal-only payers through a single architecture.
   - **Valer:** Focuses on PA tracking and status monitoring rather than submission automation. PriorFlow covers the full lifecycle — submission, justification generation, and monitoring — making Valer a potential complementary integration rather than a competitor.
+
+### Emerging Pure-Play PA Automation Startups (2023–2024)
+Beyond the established players above, a new cohort of AI-native PA automation startups has emerged in 2023–2024 that deserve explicit differentiation:
+- **Anomaly Health:** Focuses on payer-side AI for auto-adjudicating PA requests using clinical decision support rules — analogous to Cohere Health. Provider-side submission automation is outside their stated scope; they are complementary.
+- **Prior Auth AI (and similar GPT-wrapper startups):** Several startups have emerged offering LLM-based PA letter drafting and clinical documentation generation. These are document-generation tools, not submission agents — they produce a PDF justification letter for a human biller to paste into a portal, not an agent that navigates the portal itself. PriorFlow subsumes this capability (clinical justification generation via HPSE-informed prompting) as one component of an end-to-end automated pipeline.
+- **Thoughtful AI:** Offers RPA-based revenue cycle automation including PA, using traditional selector-based browser automation rather than vision-language agents. Brittle to portal UI updates; requires per-portal scripting by implementation engineers. PriorFlow's vision-language approach is architecturally superior on adaptability.
+- **Autonomize AI:** Focuses on clinical documentation and pre-authorization letter generation via LLM, targeting the documentation quality problem rather than the portal navigation problem. Like Prior Auth AI, this is a document-generation layer that still requires human submission.
+
+**Key differentiation from the 2023–2024 cohort:** Every emerging competitor either stops at document generation (requiring human portal navigation) or uses fragile selector-based RPA (requiring engineering maintenance per portal update). PriorFlow is the only architecture that combines HPSE-powered clinical reasoning with vision-language portal navigation — handling both the "what to say" and the "how to submit it" in a single autonomous pipeline.
 
 By focusing primarily on **CoverMyMeds** (used by 950K+ providers), we tap directly into an existing, well-established distribution channel where no behavior change is required from the payer. Our vision-language model approach is the only one that can adapt to portal UI changes without code updates — a critical durability advantage over all listed competitors.
 
@@ -329,6 +388,20 @@ This transaction-based model mirrors the proven GTM of CoverMyMeds itself (free 
 - **Hours 20–22:** **Integration checkpoint.** Full pipeline test: Maria's EMR JSON → Eligibility → Form Fill → Submit on CoverMyMeds. All three team members present for integration debugging. If the three-agent pipeline is not stable, execute Tier 2 or Tier 3 fallback (see §5).
 - **Hours 22–24:** End-to-end testing, error handling optimization, demo rehearsal (minimum 2 dry runs), and preparation of the live demo flow.
 
+### Team Communication Cadence
+To prevent silent drift between parallel workstreams — the most common cause of late-stage integration failure in hackathons — the team commits to a **structured sync every 4 hours** throughout the build:
+
+| Sync | Time | Duration | Agenda |
+|---|---|---|---|
+| Sync 1 | Hour 4 | 15 min | Bot detection probe results (go/no-go/pivot), confirm Convex schema, unblock dependencies |
+| Sync 2 | Hour 8 | 15 min | Form Filler Agent progress check, Eligibility Agent status, frontend wireframe review |
+| Sync 3 | Hour 12 | 15 min | MVP core health check — if Form Filler is not 70% complete, trigger scope cuts now |
+| Sync 4 | Hour 16 | 15 min | Pre-integration contract review — Rishab confirms agent output schema matches frontend subscriptions before integration merge window |
+| Sync 5 | Hour 20 | 15 min | Integration merge kickoff — all three team members online, Rishab leads merge authority window |
+| Sync 6 | Hour 22 | 15 min | Full pipeline test debrief — go/no-go for Tier 1 vs Tier 2 demo |
+
+Each sync follows a strict format: (1) each member states their last 4 hours output in one sentence, (2) blockers are surfaced and assigned, (3) next 4-hour goal is confirmed. Syncs are kept to exactly 15 minutes — if a discussion requires more time, it is pulled into a separate breakout between the two involved parties.
+
 ### Buffer & Contingency
 - 2-hour buffer built into hours 20–22 for integration debugging.
 - If Status Monitor Agent is not complete by hour 20, it is cut — demo uses Tier 2 fallback with mock status polling.
@@ -348,11 +421,16 @@ This transaction-based model mirrors the proven GTM of CoverMyMeds itself (free 
   **Mitigation:** Strict output schema validation on every agent action. On malformed output, the agent retries with re-injected field context and a tighter schema prompt. After 3 consecutive failures, the workflow escalates to HITL review with the partial form state preserved for manual completion.
 - **Risk:** Supermemory cache staleness — payer policy documents change without notice, and stale cached rules could silently generate incorrect clinical justifications, leading to preventable denials.
   **Mitigation:** Dual invalidation strategy (see §6 Supermemory Cache Invalidation): TTL-based expiry (7-day default) forces periodic re-extraction; outcome-driven invalidation triggers immediate cache refresh when a denial cites outdated policy criteria. Post-hackathon, a proactive change-detection job (daily PDF hash comparison) preemptively invalidates stale entries before they cause denials.
+- **Risk:** PHI exposure via Laminar observability traces — the Laminar trace schema captures `input_preview` and `output_preview` fields from every LLM span, which could inadvertently include patient names, member IDs, diagnosis codes, or clinical notes if not actively filtered before ingestion.
+  **Mitigation:** PHI redaction is implemented as an **active preprocessing pipeline step**, not a schema label. Before any string is written to `input_preview` or `output_preview`, it passes through a dedicated `phi_redact()` utility function that applies two layers of sanitization: (1) regex-based pattern matching for high-confidence PHI tokens (dates in MM/DD/YYYY and ISO-8601 formats, US phone numbers, SSNs, NPI numbers, member ID patterns, and names extracted from the patient demographic object), and (2) a fast heuristic scan that replaces any token found in the current workflow's `patient_data.demographics` object (name, DOB, member_id, group_number) with a `[REDACTED]` placeholder. The redacted preview is what gets sent to Laminar — the full unredacted prompt and response are stored only in Convex (encrypted at rest, access-controlled) and are never transmitted to third-party observability infrastructure. This is validated in the test suite with a specific assertion that no fixture patient name ("Maria Santos") or member ID ("UHC-9928374") appears in any Laminar span payload.
 - **Risk:** Convex service unavailability — as a third-party managed backend, a Convex outage would halt all agent state transitions, real-time frontend updates, and inter-agent communication.
   **Mitigation:** For the hackathon demo context, a lightweight local fallback is implemented: if the Convex client fails to connect or returns errors on 3 consecutive mutations, the agent automatically switches to a local SQLite-backed state store (`priorflow_fallback.db`) with the same PAWorkflow schema. The FastAPI orchestrator detects the fallback mode and serves workflow state via REST polling instead of WebSocket subscriptions. The frontend includes a `ConnectionStatus` component that displays "Live" (Convex) or "Local Mode" (SQLite fallback) so the demo can continue with graceful degradation. Post-hackathon, this would be extended to a multi-region Convex deployment or a self-hosted alternative (e.g., Supabase Realtime) for production-grade availability.
 
 ## 12. Differentiation Strategy
 Unlike traditional API-first approaches that require months of B2B negotiations and direct technical integrations with hospital EHRs and payer clearinghouses, PriorFlow uses a **"bring your own login" RPA model**. We act as an extension of the human worker rather than an enterprise integration. By demonstrating live, intelligent form-filling on the real CoverMyMeds test portal during our demo — using Maria's Keytruda PA as the end-to-end test case — we prove instantaneous time-to-value, entirely sidelining the typical multi-year healthcare sales cycle.
+
+### HPSE as the Core Technical Moat
+Before addressing the long-term defensibility question, it is worth naming the technical differentiator that makes PriorFlow's clinical reasoning qualitatively superior to every competitor in this space: **HPSE (Hierarchical Policy Structure Extraction)**. While every competitor — from legacy EDI incumbents to the 2023–2024 LLM-wrapper cohort — treats payer policy documents as flat text to be summarized or keyword-searched, HPSE converts policy PDFs into directed conditional rule graphs that the agent traverses with respect to the specific patient's clinical data. This is not an incremental improvement: a generic LLM prompted with "here is the payer policy, here is the patient data, generate a justification" produces generic narratives that fail to address the specific conditional branches the payer's medical director will check. An HPSE-informed agent says: "This patient's claim satisfies criterion 4.1.a (PD-L1 ≥1%) and criterion 4.1.b (failed first-line chemotherapy), but does NOT satisfy criterion 4.1.c (ECOG performance status ≤2) — so the justification must pre-empt this by citing the patient's ECOG score of 2 as borderline-compliant with supporting documentation." No competitor can generate this level of policy-matched clinical specificity without the graph structure. **HPSE is the reason PriorFlow's projected first-pass approval rate (>85%) substantially exceeds the industry baseline (~60%), and it is the most defensible technical contribution in the architecture.**
 
 ### Long-Term Defensibility
 The obvious counter-argument to UI-based RPA is that CMS interoperability mandates (e.g., the CMS-0057-F rule requiring payers to implement Prior Auth APIs by 2027) could render portal navigation obsolete. We view this as an *accelerant*, not a threat:
