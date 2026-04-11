@@ -20,8 +20,37 @@ FIXTURES_DIR = Path(__file__).parent.parent.parent / "data" / "fixtures"
 OUTPUT_DIR = Path(__file__).parent.parent.parent / "output"
 
 
-@router.post("/submit")
+async def _has_active_pa(mrn: str, portal_value: str) -> bool:
+    """Check if an active PA (pending/submitted) exists for (mrn, portal)."""
+    for pa_data in orchestrator._pa_results.values():
+        if (
+            pa_data.get("mrn") == mrn
+            and pa_data.get("portal") == portal_value
+            and pa_data.get("status") in ("pending", "submitted")
+        ):
+            return True
+    if convex_client.enabled:
+        try:
+            records = await convex_client.query("paRequests:list")
+            for rec in records or []:
+                if (
+                    rec.get("mrn") == mrn
+                    and rec.get("portal") == portal_value
+                    and rec.get("status") in ("pending", "submitted")
+                ):
+                    return True
+        except Exception:
+            logger.warning("Convex duplicate check failed, proceeding", exc_info=True)
+    return False
+
+
+@router.post("/submit", responses={409: {"description": "Duplicate active PA submission"}})
 async def trigger_pa_submission(req: TriggerPARequest) -> APIResponse:
+    if await _has_active_pa(req.mrn, req.portal.value):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Active PA request already exists for {req.mrn} on {req.portal.value}",
+        )
     run_id = await orchestrator.dispatch_pa_submission(req.mrn, req.portal)
     return APIResponse(
         success=True,

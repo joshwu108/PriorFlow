@@ -210,17 +210,20 @@ IMPORTANT: Be efficient — combine actions, avoid unnecessary scrolling/searchi
 
 ═══ STEP 1: LOGIN ═══
 Log in if needed (skip if already on dashboard):
-  - Use username `cmm_username` and password `cmm_password`.
+    Click on the username text box and enter the username `cmm_username`
+    Click on the password text box and enter the password `cmm_password`
+    Click on the login button
 
 2FA HANDLING (only if prompted):
   a) Click "Send me an email" to trigger the code.
-  b) Open a NEW TAB → https://mail.google.com
+  b) Open a NEW TAB  do not make any chnages to the current tab → https://mail.google.com
   c) Click the VERY TOP/NEWEST email from Okta (subject: "One-time verification code").
      CRITICAL: Always pick the newest email at the top, NEVER an older one.
   d) Copy the 6-digit code from the email body.
   e) Switch back to CoverMyMeds tab.
   f) Click "Enter a verification code instead" if you see that option.
   g) Type the code into the input field and click Verify.
+  If it says failed to fetch click the verify button again
 
 ═══ STEP 2: NEW REQUEST ═══
 Click "New Request" on the dashboard. Fill the request creation form:

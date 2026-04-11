@@ -223,3 +223,79 @@ class APIResponse(BaseModel):
     success: bool
     message: str
     data: Optional[dict] = None
+
+
+# ──────────────────────────────────────────────────────────────
+# Error Response Model
+# ──────────────────────────────────────────────────────────────
+
+class ErrorDetail(BaseModel):
+    """Consistent error response shape for all API errors."""
+
+    error: str
+    detail: str
+    status_code: int
+
+
+# ──────────────────────────────────────────────────────────────
+# EHR Integration Models (POST /api/v1/pa-requests)
+# ──────────────────────────────────────────────────────────────
+
+class EHRPatientData(BaseModel):
+    first_name: str
+    last_name: str
+    date_of_birth: str  # YYYY-MM-DD
+    member_id: str
+    group_number: Optional[str] = None
+
+
+class EHRClinicalData(BaseModel):
+    diagnosis_codes: list[str]  # ICD-10
+    procedure_codes: list[str] = []  # CPT/HCPCS
+    clinical_notes: Optional[str] = None
+    supporting_documents: list[str] = []  # base64-encoded
+
+
+class EHRProviderData(BaseModel):
+    npi: str
+    tax_id: Optional[str] = None
+    facility_name: Optional[str] = None
+
+
+class EHRPayerData(BaseModel):
+    name: str
+    portal: Portal = Portal.COVERMYMEDS
+
+
+class EHRPARequest(BaseModel):
+    """Request body for POST /api/v1/pa-requests (EHR integration)."""
+
+    patient: EHRPatientData
+    clinical: EHRClinicalData
+    provider: EHRProviderData
+    payer: EHRPayerData
+    webhook_url: Optional[str] = None
+
+
+class EHRPAResponse(BaseModel):
+    """Response body for POST /api/v1/pa-requests."""
+
+    workflow_id: str
+    status: str = "queued"
+    tracking_url: Optional[str] = None
+
+
+# ──────────────────────────────────────────────────────────────
+# Outbound Webhook Models
+# ──────────────────────────────────────────────────────────────
+
+class WebhookEvent(BaseModel):
+    """Outbound webhook payload sent to EHR systems on status transitions."""
+
+    event: Literal["workflow.status_changed"] = "workflow.status_changed"
+    workflow_id: str
+    timestamp: datetime
+    old_status: str
+    new_status: str
+    action_required: bool = False
+    data: Optional[dict] = None
