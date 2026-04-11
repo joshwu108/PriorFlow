@@ -1,0 +1,28 @@
+{
+  "name": "yconichackathon",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/applea12X/yconichackathon.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/applea12X/yconichackathon/issues"
+  },
+  "homepage": "https://github.com/applea12X/yconichackathon#readme",
+  "dependencies": {
+    "convex": "^1.35.1"
+  }
+}

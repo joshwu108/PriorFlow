@@ -90,9 +90,10 @@ async def test_save_pa_request_omits_none_optionals(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_save_pa_request_falls_back_to_create_when_upsert_missing(monkeypatch):
+async def test_save_pa_request_falls_back_to_create_when_upsert_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(db_client.convex_client, "base_url", "https://convex.example")
     monkeypatch.setattr(db_client.convex_client, "deploy_key", "dev:test")
+    monkeypatch.setattr(db_client, "OUTPUT_DIR", tmp_path)
 
     calls: list[str] = []
 

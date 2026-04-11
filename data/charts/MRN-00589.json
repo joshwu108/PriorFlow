@@ -1,0 +1,51 @@
+{
+  "patient": {
+    "name": "Michael Johnson",
+    "first_name": "Michael",
+    "last_name": "Johnson",
+    "dob": "1968-04-10",
+    "mrn": "MRN-00589"
+  },
+  "insurance": {
+    "payer": "Cigna",
+    "member_id": "CG7890123",
+    "bin": "610591",
+    "pcn": "ASPROD1",
+    "rx_group": "RX3300"
+  },
+  "diagnosis": {
+    "icd10": "G35",
+    "description": "Multiple sclerosis"
+  },
+  "medication": {
+    "name": "Ocrevus",
+    "ndc": "50242-0150-01",
+    "dose": "600 mg IV",
+    "frequency": "Every 6 months"
+  },
+  "procedure": null,
+  "prior_therapies": [
+    "Copaxone 40 mg SC tiw x 18 months — breakthrough relapse",
+    "Tecfidera 240 mg BID x 12 months — persistent lymphopenia, discontinued",
+    "Aubagio 14 mg daily x 6 months — elevated LFTs, discontinued"
+  ],
+  "labs": {
+    "MRI_brain": "Multiple periventricular and juxtacortical lesions with 2 new enhancing lesions",
+    "TB_test": "Negative",
+    "Hepatitis_B": "Negative (immune from vaccination)",
+    "JCV_antibody": "Negative",
+    "CBC": "WNL",
+    "Immunoglobulins": "IgG within normal limits"
+  },
+  "imaging": {
+    "mri_brain": "MRI brain: 15+ T2 hyperintense lesions, 2 new Gd-enhancing lesions since prior study",
+    "mri_spine": "MRI cervical spine: 2 T2 hyperintense lesions at C3 and C5 levels"
+  },
+  "provider": {
+    "name": "Amanda Torres",
+    "npi": "3456789012",
+    "practice": "Neuroscience Institute",
+    "phone": "555-0400",
+    "fax": "555-0401"
+  }
+}

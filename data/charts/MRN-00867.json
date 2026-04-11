@@ -1,0 +1,49 @@
+{
+  "patient": {
+    "name": "Sarah Williams",
+    "first_name": "Sarah",
+    "last_name": "Williams",
+    "dob": "1985-06-28",
+    "mrn": "MRN-00867"
+  },
+  "insurance": {
+    "payer": "Anthem",
+    "member_id": "AN5432198",
+    "bin": "610097",
+    "pcn": "BCTSA",
+    "rx_group": "RX5500",
+    "plan_name": "Anthem EPO"
+  },
+  "diagnosis": {
+    "icd10": "L20.9",
+    "description": "Atopic dermatitis, unspecified (severe)"
+  },
+  "medication": {
+    "name": "Dupixent",
+    "ndc": "00024-5918-01",
+    "dose": "300 mg SC",
+    "frequency": "Every 2 weeks (after 600 mg loading dose)"
+  },
+  "procedure": null,
+  "prior_therapies": [
+    "High-potency topical corticosteroids (clobetasol, betamethasone) x 12+ months — rebound flares",
+    "Tacrolimus 0.1% ointment x 8 months — partial response, facial areas only",
+    "Cyclosporine 4 mg/kg/day x 4 months — renal function concern, discontinued",
+    "Phototherapy NB-UVB 3x/week x 6 months — logistical barriers, partial response"
+  ],
+  "labs": {
+    "IgE": "2400 IU/mL (markedly elevated)",
+    "Eosinophils": "8% (elevated)",
+    "CBC": "WNL otherwise",
+    "BMP": "WNL",
+    "LFT": "WNL"
+  },
+  "imaging": {},
+  "provider": {
+    "name": "Jennifer Park",
+    "npi": "7890123456",
+    "practice": "Advanced Dermatology Clinic",
+    "phone": "555-0500",
+    "fax": "555-0501"
+  }
+}

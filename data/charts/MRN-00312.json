@@ -1,0 +1,51 @@
+{
+  "patient": {
+    "name": "Lisa Martinez",
+    "first_name": "Lisa",
+    "last_name": "Martinez",
+    "dob": "1992-11-20",
+    "mrn": "MRN-00312"
+  },
+  "insurance": {
+    "payer": "Blue Cross Blue Shield",
+    "member_id": "BC3456789",
+    "bin": "004336",
+    "pcn": "MEDDPRIME",
+    "rx_group": "RX7100",
+    "plan_name": "BCBS PPO Gold"
+  },
+  "diagnosis": {
+    "icd10": "K50.90",
+    "description": "Crohn's disease, unspecified, without complications"
+  },
+  "medication": {
+    "name": "Entyvio",
+    "ndc": "64764-0300-20",
+    "dose": "300 mg IV",
+    "frequency": "Every 8 weeks (after loading doses at weeks 0, 2, 6)"
+  },
+  "procedure": null,
+  "prior_therapies": [
+    "Mesalamine 4.8g/day x 6 months — failed to control flares",
+    "Azathioprine 150 mg/day x 5 months — leukopenia, discontinued",
+    "Infliximab 5 mg/kg q8w x 12 months — loss of response with antibody formation"
+  ],
+  "labs": {
+    "CRP": "4.2 mg/dL (elevated)",
+    "Calprotectin": "680 mcg/g (elevated)",
+    "TB_test": "Negative",
+    "Hepatitis_B": "Negative",
+    "CBC": "Mild anemia (Hgb 11.2)"
+  },
+  "imaging": {
+    "ct_abdomen": "CT abdomen: terminal ileum wall thickening with mucosal enhancement, no abscess",
+    "mre": "MR enterography: active inflammation in ileum, no stricture"
+  },
+  "provider": {
+    "name": "Robert Patel",
+    "npi": "5678901234",
+    "practice": "Digestive Health Center",
+    "phone": "555-0300",
+    "fax": "555-0301"
+  }
+}

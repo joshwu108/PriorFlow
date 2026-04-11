@@ -3,53 +3,52 @@
     "name": "David Kim",
     "first_name": "David",
     "last_name": "Kim",
-    "dob": "1990-05-28",
+    "dob": "1975-08-15",
     "mrn": "MRN-00744"
   },
   "insurance": {
-    "payer": "Aetna",
-    "member_id": "W555666777",
-    "bin": "004336",
-    "pcn": "ADV",
-    "rx_group": "RX5678",
-    "plan_name": "Aetna Open Access HMO"
+    "payer": "UnitedHealthcare",
+    "member_id": "U98765432",
+    "bin": "610014",
+    "pcn": "OHCC",
+    "rx_group": "RX4200",
+    "plan_name": "UHC Choice Plus"
   },
   "diagnosis": {
     "icd10": "L40.50",
-    "description": "Psoriatic arthritis, unspecified"
+    "description": "Arthropathic psoriasis, unspecified (Psoriatic Arthritis)"
   },
   "medication": {
     "name": "Stelara",
-    "ndc": "57894-0060-01",
-    "dose": "45mg",
-    "frequency": "Every 12 weeks (after loading doses)"
+    "ndc": "57894-0060-03",
+    "dose": "45 mg",
+    "frequency": "Every 12 weeks (after initial loading doses)"
   },
   "procedure": null,
   "prior_therapies": [
-    "Methotrexate 20mg weekly x16 weeks (completed 2025-07-15) - hepatotoxicity, LFTs elevated 3x ULN",
-    "Leflunomide 20mg daily x8 weeks (completed 2025-09-20) - persistent diarrhea, discontinued",
-    "Humira 40mg every 2 weeks x24 weeks (completed 2025-12-01) - primary non-response, DAS28 unchanged",
-    "Topical betamethasone 0.05% - ongoing for skin lesions"
+    "Methotrexate 20 mg/week x 8 months — insufficient response, persistent dactylitis",
+    "Humira 40 mg q2w x 6 months — secondary failure, loss of efficacy after initial response",
+    "Apremilast 30 mg BID x 4 months — inadequate skin clearance, joint symptoms persisted",
+    "Topical corticosteroids (clobetasol) — ongoing for residual plaques"
   ],
   "labs": {
-    "CBC": "normal (2026-01-15)",
-    "ESR": "38 mm/hr (2026-01-15) - elevated",
-    "CRP": "2.8 mg/dL (2026-01-15) - elevated",
-    "LFTs": "normalized after methotrexate discontinuation (2026-01-15)",
-    "TB_test": "negative (2026-01-10)",
-    "Hepatitis_B": "negative (2026-01-10)",
-    "Hepatitis_C": "negative (2026-01-10)"
+    "ESR": "28 mm/hr (mildly elevated)",
+    "CRP": "2.1 mg/dL (elevated)",
+    "TB_test": "Negative (QuantiFERON-TB Gold)",
+    "Hepatitis_B": "Negative",
+    "Hepatitis_C": "Negative",
+    "CBC": "WNL",
+    "LFT": "WNL"
   },
   "imaging": {
-    "xray_hands": "periostitis distal phalanges, pencil-in-cup deformity 3rd DIP (2025-11-01)",
-    "xray_feet": "calcaneal erosions bilateral (2025-11-01)",
-    "xray_sacroiliac": "bilateral sacroiliitis grade 2 (2025-11-01)"
+    "xray_hands": "Hand X-ray: pencil-in-cup deformity at DIP joints, periostitis",
+    "mri_si_joints": "MRI sacroiliac joints: bilateral sacroiliitis with bone marrow edema"
   },
   "provider": {
-    "name": "Dr. Lisa Patel",
-    "npi": "4567890123",
-    "practice": "Metro Health Rheumatology",
-    "phone": "555-0400",
-    "fax": "555-0401"
+    "name": "Michael Chen",
+    "npi": "9876543210",
+    "practice": "Pacific Dermatology & Rheumatology",
+    "phone": "555-0200",
+    "fax": "555-0201"
   }
 }

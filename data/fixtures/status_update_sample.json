@@ -1,10 +1,10 @@
 {
-  "request_id": "pa-001",
+  "request_id": "pa-MRN-00421",
   "mrn": "MRN-00421",
   "portal": "covermymeds",
   "status": "approved",
-  "determination_date": "2026-02-28",
+  "determination_date": "2025-01-17",
   "denial_reason": null,
-  "notes": "PA approved for 12-month duration. Refill authorization included.",
-  "checked_at": "2026-02-28T14:30:00Z"
+  "notes": "Prior authorization approved for 12 months. Humira 40mg every 2 weeks.",
+  "checked_at": "2025-01-17T14:30:00Z"
 }

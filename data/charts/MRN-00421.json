@@ -1,18 +1,18 @@
 {
   "patient": {
-    "name": "Alex Morgan",
-    "first_name": "Alex",
-    "last_name": "Morgan",
-    "dob": "1985-03-15",
+    "name": "Jane Doe",
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "dob": "1989-02-03",
     "mrn": "MRN-00421"
   },
   "insurance": {
     "payer": "Aetna",
-    "member_id": "W123456789",
-    "bin": "004336",
+    "member_id": "A12345678",
+    "bin": "610502",
     "pcn": "ADV",
-    "rx_group": "RX1234",
-    "plan_name": "Aetna Choice POS II"
+    "rx_group": "RX9800",
+    "plan_name": "Aetna Open Access"
   },
   "diagnosis": {
     "icd10": "M06.9",
@@ -26,30 +26,28 @@
   },
   "procedure": null,
   "prior_therapies": [
-    "Methotrexate 15mg weekly x12 weeks (completed 2025-10-01) - inadequate response",
-    "Sulfasalazine 1000mg BID x8 weeks (completed 2025-08-15) - GI intolerance",
-    "Physical therapy x6 weeks (completed 2025-12-01)",
-    "Ibuprofen 800mg TID x4 weeks - insufficient pain relief",
-    "Methylprednisolone dose pack (completed 2025-11-15)"
+    "Methotrexate 15 mg/week x 6 months — inadequate response, persistent joint swelling",
+    "Sulfasalazine 1000 mg BID x 4 months — GI intolerance, discontinued",
+    "Hydroxychloroquine 200 mg BID x 3 months — no significant improvement",
+    "Prednisone taper (bridge therapy during DMARD trial)"
   ],
   "labs": {
-    "CBC": "normal (2026-01-10)",
-    "ESR": "42 mm/hr (2026-01-10) - elevated",
-    "CRP": "3.2 mg/dL (2026-01-10) - elevated",
-    "RF": "positive, 128 IU/mL (2026-01-10)",
-    "Anti-CCP": "positive, >250 U/mL (2026-01-10)",
-    "TB_test": "negative (2026-01-05)",
-    "Hepatitis_B": "negative (2026-01-05)",
-    "LFTs": "normal (2026-01-10)"
+    "ESR": "42 mm/hr (elevated)",
+    "CRP": "3.8 mg/dL (elevated)",
+    "RF": "Positive, 128 IU/mL",
+    "Anti_CCP": "Positive, 250 U/mL",
+    "TB_test": "Negative (QuantiFERON-TB Gold)",
+    "Hepatitis_B": "Negative",
+    "CBC": "WNL"
   },
   "imaging": {
-    "xray_hands": "erosive changes bilateral MCPs, periarticular osteopenia (2025-10-20)",
-    "xray_feet": "marginal erosions bilateral MTPs (2025-10-20)"
+    "xray_hands": "Bilateral hand X-ray: erosive changes at MCP joints 2-3, periarticular osteopenia",
+    "xray_feet": "Foot X-ray: early erosions at MTP joints"
   },
   "provider": {
-    "name": "Dr. Sarah Smith",
+    "name": "Sarah Smith",
     "npi": "1234567890",
-    "practice": "Metro Health Rheumatology",
+    "practice": "Metro Rheumatology Associates",
     "phone": "555-0100",
     "fax": "555-0101"
   }
