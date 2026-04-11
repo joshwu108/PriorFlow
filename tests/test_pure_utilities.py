@@ -136,11 +136,11 @@ class TestStatusMonitorBuildTaskPrompt:
     def test_contains_covermymeds_url(self):
         assert COVERMYMEDS_URL in self.prompt
 
-    def test_mentions_browser_use_secrets(self):
-        assert "Browser Use secrets" in self.prompt
+    def test_references_username_placeholder(self):
+        assert "cmm_username" in self.prompt
 
-    def test_mentions_covermymeds_auth(self):
-        assert "CoverMyMeds" in self.prompt
+    def test_references_password_placeholder(self):
+        assert "cmm_password" in self.prompt
 
     def test_mentions_status_fields(self):
         lower = self.prompt.lower()

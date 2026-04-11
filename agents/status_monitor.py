@@ -41,7 +41,7 @@ def _build_task_prompt(mrn: str, patient_name: str) -> str:
     return f"""
 You are a PA status monitoring assistant.
 
-1. Navigate to {COVERMYMEDS_URL}. If login is required, use the Browser Use secrets already provided for CoverMyMeds.
+1. Navigate to {COVERMYMEDS_URL}. If login is required, use username `cmm_username` and password `cmm_password`.
 2. On the dashboard, find the PA request for patient {patient_name} ({mrn}).
 3. Open that request and capture:
    - Current status (Pending / Approved / Denied / More Info Needed / Submitted)
@@ -156,9 +156,9 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
             flash_mode=True,
             thinking=True,
             allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
-            secrets={
-                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
-                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+            sensitive_data={
+                "cmm_username": sensitive["cmm_username"],
+                "cmm_password": sensitive["cmm_password"],
             },
             metadata={"agent": "status_monitor", "portal": "covermymeds", "mrn": mrn},
             system_prompt_extension=(

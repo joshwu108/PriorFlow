@@ -46,6 +46,7 @@ async def test_monitor_covermymeds_saves_status(monkeypatch):
 
     saved: dict[str, str] = {}
     alerts: list[str] = []
+    create_kwargs: dict = {}
 
     async def fake_save(update):
         saved["mrn"] = update.mrn
@@ -65,6 +66,7 @@ async def test_monitor_covermymeds_saves_status(monkeypatch):
 
     class FakeTasks:
         async def create_task(self, **_kwargs):
+            create_kwargs.update(_kwargs)
             return FakeTask()
 
         async def get_task(self, _task_id):
@@ -105,3 +107,8 @@ async def test_monitor_covermymeds_saves_status(monkeypatch):
     assert saved["status"] == PAStatusEnum.APPROVED.value
     assert result["status"] == PAStatusEnum.APPROVED.value
     assert alerts == ["sent"]
+    assert create_kwargs["sensitive_data"] == {
+        "cmm_username": "user",
+        "cmm_password": "pass",
+    }
+    assert "secrets" not in create_kwargs

@@ -29,6 +29,7 @@ async def test_eligibility_accepts_finished_status_with_output(monkeypatch):
     monkeypatch.setattr(eligibility_checker, "parse_stedi_response", lambda _mrn, _raw: Parsed())
 
     saved = {"ok": False}
+    create_kwargs: dict = {}
 
     async def fake_save(_parsed):
         saved["ok"] = True
@@ -45,6 +46,7 @@ async def test_eligibility_accepts_finished_status_with_output(monkeypatch):
 
     class FakeTasks:
         async def create_task(self, **_kwargs):
+            create_kwargs.update(_kwargs)
             return FakeTask()
 
         async def get_task(self, _task_id):
@@ -80,6 +82,11 @@ async def test_eligibility_accepts_finished_status_with_output(monkeypatch):
     result = await eligibility_checker.check_eligibility_stedi("MRN-00421")
     assert saved["ok"] is True
     assert result["mrn"] == "MRN-00421"
+    assert create_kwargs["sensitive_data"] == {
+        "stedi_email": "user@example.com",
+        "stedi_password": "pass",
+    }
+    assert "secrets" not in create_kwargs
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,6 @@ Owned by Dev 3.
 """
 
 import json
-import os
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
@@ -141,7 +140,7 @@ IMPORTANT: Be efficient — combine actions, avoid unnecessary scrolling/searchi
 
 ═══ STEP 1: LOGIN ═══
 Log in if needed (skip if already on dashboard):
-  - Use the Browser Use secrets already provided for CoverMyMeds.
+  - Use username `cmm_username` and password `cmm_password`.
 
 2FA HANDLING (only if prompted):
   a) Click "Send me an email" to trigger the code.
@@ -257,9 +256,9 @@ async def fill_covermymeds_pa(mrn: str):
             task=task_prompt,
             start_url=COVERMYMEDS_URL,
             allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
-            secrets={
-                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
-                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+            sensitive_data={
+                "cmm_username": sensitive["cmm_username"],
+                "cmm_password": sensitive["cmm_password"],
             },
             system_prompt_extension=(
                 "EFFICIENCY RULES:\n"
@@ -422,6 +421,8 @@ async def fill_covermymeds_from_key(
 You are a prior authorization specialist. A pharmacy has initiated a PA request
 and sent a fax with an access key. Complete the PA using the key.
 
+If login is required first, use username `cmm_username` and password `cmm_password`.
+
 ═══ STEP 1: ENTER ACCESS KEY ═══
 You are on the CoverMyMeds key lookup page.
 Enter the following information:
@@ -441,9 +442,9 @@ Select "Email" method, confirm and send.
 """,
             start_url=COVERMYMEDS_KEY_URL,
             allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
-            secrets={
-                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
-                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+            sensitive_data={
+                "cmm_username": sensitive["cmm_username"],
+                "cmm_password": sensitive["cmm_password"],
             },
             thinking=True,
             system_prompt_extension=(
