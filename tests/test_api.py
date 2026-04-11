@@ -29,7 +29,7 @@ def test_get_patient_fixture():
     assert data.get("mrn") == "MRN-00421" or data.get("patient", {}).get("mrn") == "MRN-00421"
 
 
-def test_list_patients_skips_local_fallback_when_convex_enabled_and_query_fails(monkeypatch):
+def test_list_patients_falls_back_to_local_when_convex_enabled_and_query_fails(monkeypatch):
     import server.routes.patients as patients
 
     class FakeConvexClient:
@@ -42,7 +42,9 @@ def test_list_patients_skips_local_fallback_when_convex_enabled_and_query_fails(
 
     resp = client.get("/api/patients")
     assert resp.status_code == 200
-    assert resp.json() == []
+    data = resp.json()
+    assert isinstance(data, list)
+    assert any(item.get("patient", {}).get("mrn") == "MRN-00421" for item in data)
 
 
 def test_get_patient_returns_404_when_convex_enabled_and_not_found(monkeypatch):
@@ -58,6 +60,23 @@ def test_get_patient_returns_404_when_convex_enabled_and_not_found(monkeypatch):
 
     resp = client.get("/api/patients/MRN-00421")
     assert resp.status_code == 404
+
+
+def test_get_patient_falls_back_to_local_when_convex_query_fails(monkeypatch):
+    import server.routes.patients as patients
+
+    class FakeConvexClient:
+        enabled = True
+
+        async def query(self, function_name: str, args=None):
+            raise RuntimeError("convex unavailable")
+
+    monkeypatch.setattr(patients, "convex_client", FakeConvexClient())
+
+    resp = client.get("/api/patients/MRN-00421")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("patient", {}).get("mrn") == "MRN-00421"
 
 
 def test_get_eligibility_fixture():
@@ -112,6 +131,43 @@ def test_get_eligibility_skips_fixture_when_convex_enabled(monkeypatch, tmp_path
     resp = client.get("/api/eligibility/MRN-00421")
     assert resp.status_code == 200
     assert resp.json() == []
+
+
+def test_list_eligibility_falls_back_when_convex_query_fails(monkeypatch):
+    import server.routes.eligibility as eligibility
+
+    class FakeConvexClient:
+        enabled = True
+
+        async def query(self, function_name: str, args=None):
+            raise RuntimeError("convex unavailable")
+
+    monkeypatch.setattr(eligibility, "convex_client", FakeConvexClient())
+
+    resp = client.get("/api/eligibility")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data, list)
+    assert len(data) > 0
+
+
+def test_get_eligibility_falls_back_when_convex_query_fails(monkeypatch, tmp_path):
+    import server.routes.eligibility as eligibility
+
+    class FakeConvexClient:
+        enabled = True
+
+        async def query(self, function_name: str, args=None):
+            raise RuntimeError("convex unavailable")
+
+    monkeypatch.setattr(eligibility, "convex_client", FakeConvexClient())
+    monkeypatch.setattr(eligibility, "OUTPUT_DIR", tmp_path)
+
+    resp = client.get("/api/eligibility/MRN-00421")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data, list)
+    assert len(data) == 1
 
 
 def test_pa_list_fixture():

@@ -231,8 +231,9 @@ Delay detection:
 
 ### PA submission run
 
-- ensure a PA request entry exists with status `generating_request`
+- ensure a PA request entry exists with status `pending`
 - then overwrite or upsert the final `submitted` request
+- frontend-only in-progress states such as `generating_request` remain adapter/UI concerns
 - cache the raw output in orchestrator memory for immediate API visibility
 
 ### Status run

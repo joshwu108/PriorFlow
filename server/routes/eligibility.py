@@ -23,17 +23,7 @@ FIXTURES_DIR = Path(__file__).parent.parent.parent / "data" / "fixtures"
 OUTPUT_DIR = Path(__file__).parent.parent.parent / "output"
 
 
-@router.get("")
-async def list_eligibility() -> list[dict]:
-    # Convex-first in deployed mode.
-    if convex_client.enabled:
-        try:
-            return await convex_client.query("eligibilityChecks:list")
-        except Exception:
-            logger.warning("Convex query failed for eligibilityChecks:list", exc_info=True)
-            return []
-
-    # Local fallback for dev/demo mode.
+def _load_local_eligibility_results() -> list[dict]:
     results: list[dict] = []
     for output_file in sorted(OUTPUT_DIR.glob("eligibility_*.json"), reverse=True):
         try:
@@ -50,6 +40,32 @@ async def list_eligibility() -> list[dict]:
         with open(fixture_file) as f:
             return [json.load(f)]
     return []
+
+
+def _load_local_eligibility_for_mrn(mrn: str) -> list[dict]:
+    output_file = OUTPUT_DIR / f"eligibility_{mrn}.json"
+    if output_file.exists():
+        with open(output_file) as f:
+            return [json.load(f)]
+
+    if mrn == "MRN-00421":
+        fixture_file = FIXTURES_DIR / "eligibility_sample.json"
+        if fixture_file.exists():
+            with open(fixture_file) as f:
+                return [json.load(f)]
+
+    return []
+
+
+@router.get("")
+async def list_eligibility() -> list[dict]:
+    # Convex-first in deployed mode.
+    if convex_client.enabled:
+        try:
+            return await convex_client.query("eligibilityChecks:list")
+        except Exception:
+            logger.warning("Convex query failed for eligibilityChecks:list", exc_info=True)
+    return _load_local_eligibility_results()
 
 
 @router.post("/check")
@@ -83,20 +99,8 @@ async def get_eligibility(mrn: str) -> list[dict]:
                 return data
         except Exception:
             logger.warning("Convex query failed for eligibilityChecks:getByMrn", exc_info=True)
-            # In deployed/live mode, avoid mixing in local fixtures when Convex is configured.
-            return []
+            return _load_local_eligibility_for_mrn(mrn)
 
-    # Check for agent output file
-    output_file = OUTPUT_DIR / f"eligibility_{mrn}.json"
-    if output_file.exists():
-        with open(output_file) as f:
-            return [json.load(f)]
-
-    # Fall back to fixture only when Convex is not configured (local demo mode).
-    if not convex_client.enabled and mrn == "MRN-00421":
-        fixture_file = FIXTURES_DIR / "eligibility_sample.json"
-        if fixture_file.exists():
-            with open(fixture_file) as f:
-                return [json.load(f)]
-
+    if not convex_client.enabled:
+        return _load_local_eligibility_for_mrn(mrn)
     return []

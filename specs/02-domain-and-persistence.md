@@ -30,7 +30,8 @@ Values defined in `shared/models.py` and used by the Python backend:
 The frontend TypeScript `PAStatus` type (`frontend/src/lib/types.ts`) also includes
 the UI-only in-progress states `checking_eligibility`, `generating_request`, and
 `submitting`.  These are **not** in the Python enum and are never written by the
-backend or orchestrator — they exist solely for frontend display purposes.
+backend or orchestrator — they exist solely for frontend display purposes. The
+frontend adapter maps backend `submitted` into the UI display state `submitting`.
 
 ## Core Entities
 
