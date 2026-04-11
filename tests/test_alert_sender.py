@@ -9,6 +9,9 @@ Coverage:
   • create_pa_inbox demo mode (no API key)
 """
 
+import logging
+
+import httpx
 import pytest
 from datetime import datetime, UTC
 
@@ -84,5 +87,53 @@ async def test_send_pa_alert_demo_mode(monkeypatch):
 def test_create_pa_inbox_demo_mode(monkeypatch):
     """In demo mode (no AGENTMAIL_API_KEY), create_pa_inbox is a no-op."""
     monkeypatch.delenv("AGENTMAIL_API_KEY", raising=False)
-    # Should not raise
-    create_pa_inbox("MRN-001")
+    assert create_pa_inbox("MRN-001") is True
+
+
+def test_create_pa_inbox_logs_failure(monkeypatch, caplog):
+    """Inbox creation failures should be logged and surfaced as False."""
+    monkeypatch.setenv("AGENTMAIL_API_KEY", "test-key")
+
+    def fake_post(*_args, **_kwargs):
+        raise RuntimeError("agentmail unavailable")
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    with caplog.at_level(logging.WARNING, logger="tools.alert_sender"):
+        result = create_pa_inbox("MRN-001")
+
+    assert result is False
+    record = next(record for record in caplog.records if getattr(record, "mrn", "") == "MRN-001")
+    assert record.action == "create_inbox"
+    assert "Failed to create Agentmail inbox for MRN-001" in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_send_pa_alert_logs_failure(monkeypatch, caplog):
+    """Alert delivery failures should be logged and returned as False."""
+    monkeypatch.setenv("AGENTMAIL_API_KEY", "test-key")
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, *_args, **_kwargs):
+            raise RuntimeError("agentmail unavailable")
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    alert = build_approval_alert("Jane Doe", "MRN-001", Portal.COVERMYMEDS, "detail")
+    with caplog.at_level(logging.WARNING, logger="tools.alert_sender"):
+        result = await send_pa_alert(alert)
+
+    assert result is False
+    record = next(record for record in caplog.records if getattr(record, "mrn", "") == "MRN-001")
+    assert record.action == "send_alert"
+    assert record.event_type == "approved"
+    assert "Failed to send Agentmail alert approved for MRN-001" in record.getMessage()

@@ -7,6 +7,7 @@ without needing a live browser or CoverMyMeds credentials.
 import pytest
 import json
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from tools.justification_gen import generate_justification
@@ -281,6 +282,96 @@ async def test_save_status_update_updates_existing_pa_request(tmp_path, monkeypa
     assert data["mrn"] == "MRN-TEST"
     assert data["status"] == "approved"
     assert data["medication_or_procedure"] == "Humira 40mg"
+
+
+# ──────────────────────────────────────────────────────────────
+# Post-processing resilience tests
+# ──────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_post_process_continues_when_justification_generation_fails(
+    tmp_path, monkeypatch, sample_chart, caplog
+):
+    """A justification failure should be logged and replaced with a fallback narrative."""
+    import agents.pa_form_filler as pa_form_filler
+    import tools.db_client as db_client
+
+    def _raise_justification_error(_chart):
+        raise RuntimeError("LLM unavailable")
+
+    monkeypatch.setattr(db_client, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(db_client, "convex_client", SimpleNamespace(enabled=False))
+    monkeypatch.setattr("tools.justification_gen.generate_justification", _raise_justification_error)
+    monkeypatch.setattr("tools.memory_client.store_pa_outcome", lambda **_kwargs: True)
+
+    with caplog.at_level(logging.WARNING, logger="agents.pa_form_filler"):
+        submission = await pa_form_filler._post_process(
+            "MRN-00421",
+            sample_chart,
+            SimpleNamespace(output="submitted"),
+        )
+
+    output_file = tmp_path / "pa_submission_MRN-00421.json"
+    assert output_file.exists()
+    with open(output_file) as f:
+        data = json.load(f)
+
+    assert submission["status"] == "submitted"
+    assert data["justification_summary"] == "Clinical justification unavailable due to post-processing error."
+
+    record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "step", "") == "generate_justification"
+    )
+    assert record.mrn == "MRN-00421"
+    assert "PA post-processing step failed for MRN-00421 during generate_justification" in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_post_process_falls_back_to_local_save_when_persistence_fails(
+    tmp_path, monkeypatch, sample_chart, caplog
+):
+    """A PA persistence failure should still leave a local submission artifact behind."""
+    import agents.base as base
+    import agents.pa_form_filler as pa_form_filler
+
+    async def _raise_save_error(_request):
+        raise RuntimeError("Convex unavailable")
+
+    memory_calls: list[dict] = []
+
+    monkeypatch.setattr(base, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("tools.justification_gen.generate_justification", lambda _chart: "Fallback-safe narrative")
+    monkeypatch.setattr("tools.db_client.save_pa_request", _raise_save_error)
+    monkeypatch.setattr(
+        "tools.memory_client.store_pa_outcome",
+        lambda **kwargs: memory_calls.append(kwargs) or True,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="agents.pa_form_filler"):
+        submission = await pa_form_filler._post_process(
+            "MRN-00421",
+            sample_chart,
+            SimpleNamespace(output="submitted"),
+        )
+
+    output_file = tmp_path / "pa_submission_MRN-00421.json"
+    assert output_file.exists()
+    with open(output_file) as f:
+        data = json.load(f)
+
+    assert submission["status"] == "submitted"
+    assert data["justification_summary"] == "Fallback-safe narrative"
+    assert memory_calls and memory_calls[0]["status"] == "submitted"
+
+    record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "step", "") == "save_pa_request"
+    )
+    assert record.mrn == "MRN-00421"
+    assert "PA post-processing step failed for MRN-00421 during save_pa_request" in record.getMessage()
 
 
 # ──────────────────────────────────────────────────────────────

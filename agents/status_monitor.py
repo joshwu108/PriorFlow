@@ -7,6 +7,7 @@ detects status changes, and sends alerts via Agentmail.
 Owned by Dev 2.
 """
 
+import logging
 import re
 from datetime import datetime, UTC
 
@@ -36,6 +37,8 @@ except Exception:  # noqa: BLE001
             return fn
 
         return _decorator
+
+logger = logging.getLogger(__name__)
 
 def _build_task_prompt(mrn: str, patient_name: str) -> str:
     return f"""
@@ -85,17 +88,20 @@ async def _emit_alert_if_needed(
     details = summary[:500]
     if status == PAStatusEnum.APPROVED:
         payload = build_approval_alert(patient_name, mrn, Portal.COVERMYMEDS, details)
-        await send_pa_alert(payload)
+        if not await send_pa_alert(payload):
+            logger.warning("Failed to emit approval alert for %s", mrn)
         return
     if status == PAStatusEnum.DENIED:
         payload = build_denial_alert(patient_name, mrn, Portal.COVERMYMEDS, details)
-        await send_pa_alert(payload)
+        if not await send_pa_alert(payload):
+            logger.warning("Failed to emit denial alert for %s", mrn)
         return
     if status == PAStatusEnum.PENDING:
         days = _extract_delay_days(summary)
         if days and days > 3:
             payload = build_delay_alert(patient_name, mrn, Portal.COVERMYMEDS, days)
-            await send_pa_alert(payload)
+            if not await send_pa_alert(payload):
+                logger.warning("Failed to emit delay alert for %s", mrn)
 
 
 @observe(
@@ -200,8 +206,8 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
             try:
                 await client.sessions.update_session(session_id, action="stop")
             except Exception:
-                pass
+                logger.warning("Failed to stop status monitor session for %s", mrn, exc_info=True)
         try:
             await client.close()
         except Exception:
-            pass
+            logger.warning("Failed to close status monitor client for %s", mrn, exc_info=True)

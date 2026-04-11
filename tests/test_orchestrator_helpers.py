@@ -12,6 +12,7 @@ Coverage:
 """
 
 import json
+import logging
 import pytest
 from datetime import datetime, UTC
 from pathlib import Path
@@ -178,6 +179,15 @@ class TestReadPARequired:
         monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
         assert orchestrator._read_pa_required("MRN-MISSING") is True
 
+    def test_defaults_true_and_logs_when_file_is_malformed(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        (tmp_path / "eligibility_MRN-BAD.json").write_text("not json")
+
+        with caplog.at_level(logging.WARNING, logger="server.services.orchestrator"):
+            assert orchestrator._read_pa_required("MRN-BAD") is True
+
+        assert "Failed to read PA requirement flag for MRN-BAD" in caplog.text
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # _write_fixture_output
@@ -212,3 +222,35 @@ class TestWriteFixtureOutput:
         # Should not raise
         await orchestrator._write_fixture_output("MRN-TEST", "eligibility")
         assert not (tmp_path / "eligibility_MRN-TEST.json").exists()
+
+    @pytest.mark.asyncio
+    async def test_logs_when_fixture_is_malformed(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        fixtures_dir = tmp_path / "fixtures"
+        fixtures_dir.mkdir()
+        monkeypatch.setattr(orchestrator, "FIXTURES_DIR", fixtures_dir)
+
+        (fixtures_dir / "eligibility_sample.json").write_text("not json")
+
+        with caplog.at_level(logging.WARNING, logger="server.services.orchestrator"):
+            await orchestrator._write_fixture_output("MRN-TEST", "eligibility")
+
+        assert not (tmp_path / "eligibility_MRN-TEST.json").exists()
+        assert "Failed to copy fixture output for MRN-TEST (eligibility)" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_get_run_status_logs_convex_query_failure(monkeypatch, caplog):
+    class FakeConvexClient:
+        enabled = True
+
+        async def query(self, function_name: str, args=None):
+            raise RuntimeError("convex unavailable")
+
+    monkeypatch.setattr(orchestrator, "convex_client", FakeConvexClient())
+
+    with caplog.at_level(logging.WARNING, logger="server.services.orchestrator"):
+        status = await orchestrator.get_run_status("run-missing")
+
+    assert status is None
+    assert "Failed to query Convex run status for run-missing" in caplog.text

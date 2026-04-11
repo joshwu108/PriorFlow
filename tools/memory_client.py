@@ -1,7 +1,10 @@
 """Supermemory integration for storing PA outcomes for future recall."""
 
+import logging
 import os
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def store_pa_outcome(
@@ -17,6 +20,11 @@ def store_pa_outcome(
     """
     api_key = os.getenv("SUPERMEMORY_API_KEY", "").strip()
     if not api_key:
+        logger.debug(
+            "Supermemory persistence skipped in demo mode for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "supermemory", "action": "store_pa_outcome"},
+        )
         return True
 
     try:
@@ -41,7 +49,17 @@ def store_pa_outcome(
             timeout=10.0,
         )
         response.raise_for_status()
+        logger.info(
+            "Stored PA outcome in Supermemory for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "supermemory", "action": "store_pa_outcome"},
+        )
         return True
-    except Exception as exc:  # noqa: BLE001
-        print(f"[memory_client] Failed to store PA outcome: {exc}")
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "Failed to store PA outcome in Supermemory for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "supermemory", "action": "store_pa_outcome"},
+            exc_info=True,
+        )
         return False
