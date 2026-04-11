@@ -11,6 +11,7 @@ import {
   AgentRun,
   DashboardMetrics,
   ApiHealth,
+  ReviewField,
 } from './types';
 
 export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
@@ -113,6 +114,21 @@ function isBackendPAStatus(value: unknown): value is BackendPAStatus {
   return typeof value === 'string' && (BACKEND_PA_STATUS_VALUES as readonly string[]).includes(value);
 }
 
+function toReviewFields(data: any): ReviewField[] | undefined {
+  const reviewFields = data.review_fields || data.reviewFields;
+  if (!Array.isArray(reviewFields) || reviewFields.length === 0) return undefined;
+  return reviewFields.map((item: any) => ({
+    fieldName: item.field_name || item.fieldName || '',
+    sourceKey: item.source_key || item.sourceKey || '',
+    value: String(item.value || ''),
+    llmCertainty: Number(item.llm_certainty ?? item.llmCertainty ?? 0),
+    semanticSimilarity: Number(item.semantic_similarity ?? item.semanticSimilarity ?? 0),
+    historicalAccuracy: Number(item.historical_accuracy ?? item.historicalAccuracy ?? 0),
+    confidence: Number(item.confidence ?? 0),
+    hitlRequired: Boolean(item.hitl_required ?? item.hitlRequired),
+  }));
+}
+
 function toPARequest(data: any): PARequest {
   const medicationOrProcedure = data.medication_or_procedure || data.medicationOrProcedure || '';
   const createdAt = data.created_at || data.createdAt;
@@ -120,6 +136,12 @@ function toPARequest(data: any): PARequest {
   const gapsDetected = data.gaps_detected || data.gapsDetected || [];
   const submissionId = data.submission_id || data.submissionId;
   const backendStatus: BackendPAStatus = isBackendPAStatus(data.status) ? data.status : 'pending';
+  const reviewFields = toReviewFields(data);
+  const confidenceScoreRaw = data.confidence_score ?? data.confidenceScore;
+  const confidenceScore = confidenceScoreRaw === undefined || confidenceScoreRaw === null
+    ? undefined
+    : Math.round(Number(confidenceScoreRaw) * 100);
+  const requiresHumanReview = data.requires_human_review ?? data.requiresHumanReview;
   return {
     id: data.id || data._id || submissionId || `pa-${data.mrn}`,
     patientId: data.mrn,
@@ -130,8 +152,13 @@ function toPARequest(data: any): PARequest {
     submittedAt: toISOString(createdAt),
     lastUpdated: toISOString(updatedAt),
     agentRunId: data.run_id || data.runId || undefined,
-    denialReason: gapsDetected.length ? gapsDetected.join(', ') : undefined,
+    denialReason: data.denial_reason || data.denialReason || (gapsDetected.length ? gapsDetected.join(', ') : undefined),
     approvalCode: submissionId,
+    policyRulesRef: data.policy_rules_ref || data.policyRulesRef || undefined,
+    confidenceScore,
+    requiresHumanReview: typeof requiresHumanReview === 'boolean' ? requiresHumanReview : undefined,
+    reviewFields,
+    notes: data.notes || undefined,
   };
 }
 

@@ -37,6 +37,27 @@ jobs:
           path: frontend/dist
           retention-days: 7
 
+  mock-portal-integration:
+    name: Mock Portal Integration
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install mock portal dependencies
+        working-directory: mock-portal
+        run: npm install
+
+      - name: Run mock portal integration tests
+        working-directory: mock-portal
+        run: npm test
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -65,6 +86,7 @@ jobs:
           CONVEX_URL: ""
           CONVEX_DEPLOY_KEY: ""
           BROWSER_USE_API_KEY: ""
+          SUPERMEMORY_API_KEY: ""
         run: |
           pip install pytest-cov
           pytest --cov=agents --cov=tools --cov=server/services --cov-report=term-missing \

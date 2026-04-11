@@ -1,0 +1,7 @@
+Aetna Humira coverage criteria.
+
+Humira is covered only if the patient has a confirmed diagnosis of moderate to severe rheumatoid arthritis.
+Documentation of failure or intolerance to methotrexate is required prior to biologic initiation.
+Coverage requires prior authorization when inflammatory markers and clinical notes demonstrate active disease.
+Approval is waived if the prescriber documents a contraindication to methotrexate.
+Lab results should include tuberculosis screening prior to the first dose.

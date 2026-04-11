@@ -44,6 +44,7 @@ All agents import from `agents/base.py`, which provides:
 
 - `BROWSER_HEADLESS` — `"true"` for headless, `"false"` (default) for visible browser
 - `CMM_USERNAME`, `CMM_PASSWORD`, `STEDI_EMAIL`, `STEDI_PASSWORD` — injected as sensitive data so they never appear in screenshots or logs
+- `PRESCRIBER_EMAIL` — used by Agent 2 when the CoverMyMeds demo flow sends the request to a prescriber email
 
 ---
 
@@ -163,7 +164,7 @@ Each filled field receives a composite confidence score (0–1). Fields with sco
 
 ### Required env vars
 
-`BROWSER_USE_API_KEY`, `CMM_USERNAME`, `CMM_PASSWORD`, `CONVEX_URL`, `CONVEX_DEPLOY_KEY`, `SUPERMEMORY_API_KEY` (optional but recommended), `LMNR_PROJECT_API_KEY` (optional tracing)
+`BROWSER_USE_API_KEY`, `CMM_USERNAME`, `CMM_PASSWORD`, `PRESCRIBER_EMAIL`, `CONVEX_URL`, `CONVEX_DEPLOY_KEY`, `SUPERMEMORY_API_KEY` (optional but recommended), `LMNR_PROJECT_API_KEY` (optional tracing)
 
 ---
 
@@ -270,6 +271,8 @@ shutdown_laminar()     # flush traces on exit
 ```
 
 Set `LMNR_PROJECT_API_KEY` to enable distributed traces in the [Laminar](https://lmnr.ai) dashboard. Without the key, agents run normally but without trace export.
+
+Laminar records only app-level outer spans plus PHI-redacted `input_preview` / `output_preview` attributes. Browser Use, browser session, and Playwright auto-instrumentation are disabled to avoid exporting raw portal activity or prompts.
 
 ---
 

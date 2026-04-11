@@ -20,7 +20,7 @@ from shared.constants import (
     STEDI_URL,
     DEFAULT_MAX_STEPS_ELIGIBILITY,
 )
-from server.observability import initialize_laminar
+from server.observability import initialize_laminar, set_redacted_previews, set_trace_metadata
 from tools.db_client import save_eligibility_result
 from tools.eligibility_parser import parse_stedi_response
 
@@ -51,6 +51,20 @@ FAILURE_MARKERS = (
     "security checkpoint",
     "bot protection",
 )
+
+
+def _trace_demographics(chart: dict) -> dict[str, str]:
+    patient = chart.get("patient", {})
+    insurance = chart.get("insurance", {})
+    return {
+        "name": str(patient.get("name", "")),
+        "first_name": str(patient.get("first_name", "")),
+        "last_name": str(patient.get("last_name", "")),
+        "dob": str(patient.get("dob", "")),
+        "mrn": str(patient.get("mrn", "")),
+        "member_id": str(insurance.get("member_id", "")),
+        "group_number": str(insurance.get("rx_group", "")),
+    }
 
 
 def _build_task_prompt(mrn: str, chart: dict) -> str:
@@ -89,14 +103,13 @@ Patient MRN: {mrn}
 async def check_eligibility_stedi(mrn: str):
     """Use Browser Use Cloud SDK to check eligibility via Stedi."""
     initialize_laminar()
-    if Laminar and Laminar.is_initialized():
-        Laminar.set_trace_metadata(
-            {
-                "component": "agent",
-                "agent_type": "eligibility",
-                "portal": "stedi",
-            }
-        )
+    set_trace_metadata(
+        {
+            "component": "agent",
+            "agent_type": "eligibility",
+            "portal": "stedi",
+        }
+    )
 
     api_key = get_env_value("BROWSER_USE_API_KEY")
     if not api_key:
@@ -107,7 +120,9 @@ async def check_eligibility_stedi(mrn: str):
         raise RuntimeError("STEDI_EMAIL/STEDI_PASSWORD are not configured")
 
     chart = load_chart(mrn)
+    demographics = _trace_demographics(chart)
     task_prompt = _build_task_prompt(mrn, chart)
+    set_redacted_previews(input_text=task_prompt, demographics=demographics)
     profile_id = get_env_value("BROWSER_USE_PROFILE_ID") or None
     model = (
         get_env_value("BROWSER_USE_MODEL")
@@ -171,6 +186,11 @@ async def check_eligibility_stedi(mrn: str):
 
         if not raw_summary:
             raise RuntimeError("Eligibility task completed without output")
+        set_redacted_previews(
+            input_text=task_prompt,
+            output_text=raw_summary,
+            demographics=demographics,
+        )
         lowered = raw_summary.lower()
         if any(marker in lowered for marker in FAILURE_MARKERS):
             raise RuntimeError(f"Eligibility agent reported portal failure: {raw_summary[:180]}")

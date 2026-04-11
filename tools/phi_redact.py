@@ -5,7 +5,7 @@ and any other data sent to third-party observability infrastructure.
 
 Two-layer sanitization per masterplan §11:
   1. Regex-based pattern matching for high-confidence PHI tokens (SSNs,
-     phone numbers, dates, NPI numbers).
+     phone numbers, dates, NPI numbers, email addresses, labeled MRNs).
   2. Demographics-aware scan replacing any token found in the current
      workflow's patient demographics with [REDACTED].
 """
@@ -28,10 +28,19 @@ _SSN_NODASH = re.compile(r"(?<!\d)\d{9}(?!\d)")
 _PHONE_PARENS = re.compile(r"\(\d{3}\)\s*\d{3}-\d{4}")
 _PHONE_DASHED = re.compile(r"\b\d{3}-\d{3}-\d{4}\b")
 
+# Email addresses
+_EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+
 # NPI: exactly 10 digits preceded by "NPI" label
 _NPI = re.compile(r"(?:NPI[:\s]*)\d{10}\b", re.IGNORECASE)
 # Standalone 10-digit number (fallback NPI detection)
 _TEN_DIGITS = re.compile(r"(?<!\d)\d{10}(?!\d)")
+
+# MRNs / medical record numbers with explicit labels
+_MRN_LABELED = re.compile(
+    r"\b(?:MRN|Medical Record Number)[:#\s-]*[A-Z0-9][A-Z0-9-]*\b",
+    re.IGNORECASE,
+)
 
 # Dates: MM/DD/YYYY or M/D/YYYY
 _DATE_SLASH = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
@@ -43,8 +52,10 @@ _REGEX_PATTERNS = [
     _SSN_NODASH,
     _PHONE_PARENS,
     _PHONE_DASHED,
+    _EMAIL,
     _NPI,
     _TEN_DIGITS,
+    _MRN_LABELED,
     _DATE_SLASH,
     _DATE_ISO,
 ]
@@ -72,7 +83,7 @@ def _collect_demographic_tokens(demographics: dict[str, Any]) -> list[str]:
     """Extract all non-empty string tokens from the demographics dict."""
     tokens: list[str] = []
 
-    for key in ("name", "first_name", "last_name", "member_id", "group_number"):
+    for key in ("name", "first_name", "last_name", "mrn", "member_id", "group_number"):
         val = demographics.get(key)
         if val and isinstance(val, str) and val.strip():
             tokens.append(val.strip())

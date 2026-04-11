@@ -1,0 +1,13 @@
+{
+  "name": "priorflow-mock-portal",
+  "version": "0.0.1",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/submit.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

@@ -82,3 +82,9 @@ def get_sensitive_data() -> dict:
         "stedi_email": get_env_value("STEDI_EMAIL", "").strip(),
         "stedi_password": get_env_value("STEDI_PASSWORD", "").strip(),
     }
+
+
+def get_prescriber_email() -> str:
+    """Read the configured prescriber handoff email from project env files."""
+    load_project_env()
+    return get_env_value("PRESCRIBER_EMAIL", "").strip()
