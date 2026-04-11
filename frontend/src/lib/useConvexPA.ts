@@ -11,8 +11,14 @@
  */
 
 import { useQuery } from 'convex/react';
-import { api } from '@convex/_generated/api';
+import { anyApi } from 'convex/server';
 import { isConvexEnabled } from './convex';
+
+// Use `anyApi` directly rather than importing from `convex/_generated/api`,
+// which is produced by `convex codegen` and therefore absent in CI builds
+// that haven't run the Convex dev loop. `anyApi` is what the generated
+// `api.js` re-exports anyway, so runtime behavior is unchanged.
+const api = anyApi;
 
 export interface ConvexPARecord {
   _id: string;

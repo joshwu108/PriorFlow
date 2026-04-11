@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -iE \"cover|pyproject|\\\\.cfg$\")",
+      "Bash(grep -l \"anyApi\" /Users/joshuawu/yconichackathon/node_modules/convex/dist/*.d.ts /Users/joshuawu/yconichackathon/node_modules/convex/server.d.ts)"
+    ]
+  }
+}
