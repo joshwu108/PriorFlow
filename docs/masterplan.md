@@ -784,11 +784,11 @@ This transaction-based model mirrors the proven GTM of CoverMyMeds itself (free 
 ## 10. Team Execution Plan
 
 ### Team Roles & Ownership
-| Owner | Role | Primary Responsibility | Relevant Background |
-|-------|------|----------------------|---------------------|
-| **Abhi Pasam** | Agent Lead | **HPSE implementation (Pass 1 + Pass 2, hours 4–10)**, Form Filler Agent (MVP core, hours 8–18), Browser Use integration, Claude prompt engineering | AI/ML systems experience, prior hackathon projects with LLM-driven automation |
-| **Rishab Gupta** | Backend Lead | Eligibility Agent, FastAPI orchestration, Convex schema & mutations | Backend systems engineering, API design, real-time database experience |
-| **Pranav Mannem** | Frontend + Integration | Next.js dashboard, Convex subscriptions, Agentmail integration, Status Monitor Agent | Full-stack development, healthcare-adjacent project experience, React/Next.js |
+| Owner | Role | Primary Responsibility | Named Secondary / Backup For | Relevant Background |
+|-------|------|----------------------|------------------------------|---------------------|
+| **Abhi Pasam** | Agent Lead | **HPSE Pass 1 + flat extraction (hours 4–8)**, Form Filler Agent (MVP core, hours 8–18), Browser Use integration, Claude prompt engineering, clinical justification prompt | Backup owner for Convex mutation hand-off wiring if Rishab is sleeping during hours 16–20 | AI/ML systems experience, prior hackathon projects with LLM-driven automation |
+| **Rishab Gupta** | Backend Lead & Integration Merge Authority | Eligibility Agent, FastAPI orchestration, Convex schema & mutations, hours 18–20 merge authority | **Named secondary for: (1) Form Filler browser scaffolding (hours 8–10 pivot, see §10 Fallback Owner), (2) Confidence score computation module (hours 12–14 pivot, see §10 Confidence Score Secondary Owner)** | Backend systems engineering, API design, real-time database experience |
+| **Pranav Mannem** | Frontend + Integration | Next.js dashboard, Convex subscriptions, Agentmail integration, Mock CoverMyMeds Express server (hour-8 hard SLA), Status Monitor Agent | Backup owner for HITL checkpoint CLI fallback if Pranav's Convex UI is cut at hour 14 — owns the CLI prompt implementation as the backstop | Full-stack development, healthcare-adjacent project experience, React/Next.js |
 
 ### Timeline
 - **Hours 0–2:** **Critical risk de-risking.** Prototype Browser Use stealth mode against CoverMyMeds test portal to validate anti-bot bypass. Simultaneously set up API keys, repositories, and verify all portal logins. If bot detection fails, execute pivot plan (see §5 Bot Detection Pre-Validation) immediately.
@@ -807,7 +807,7 @@ To prevent silent drift between parallel workstreams — the most common cause o
 |---|---|---|---|
 | Sync 1 | Hour 4 | 15 min | Bot detection probe results (go/no-go/pivot), confirm Convex schema, unblock dependencies |
 | Sync 2 | Hour 8 | 15 min | Form Filler Agent progress check, Eligibility Agent status, frontend wireframe review |
-| Sync 3 | Hour 12 | 15 min | MVP core health check — if Form Filler is not 70% complete, trigger scope cuts now |
+| Sync 3 | Hour 12 | 15 min | **Abhi Triage Protocol (see §10 Sync 3 Abhi Triage)** — Checkpoints A/B/C reported; drop-sequence decisions executed immediately; confidence score module hand-off to Rishab triggered here if Checkpoint C fails |
 | Sync 4 | Hour 16 | 15 min | Pre-integration contract review — Rishab confirms agent output schema matches frontend subscriptions before integration merge window |
 | Sync 5 | Hour 20 | 15 min | Integration merge kickoff — all three team members online, Rishab leads merge authority window |
 | Sync 6 | Hour 22 | 15 min | Full pipeline test debrief — go/no-go for Tier 1 vs Tier 2 demo |
@@ -852,6 +852,64 @@ During hours 4–8, Abhi's primary deliverable is HPSE Pass 1 + flat extraction 
 
 **Named fallback owner: Rishab.** If at Sync 2 (hour 8) Abhi's Form Filler browser scaffolding is not at minimum at "CoverMyMeds login successful, first screenshot captured," Rishab takes over Form Filler scaffolding continuity for hours 8–10 from the backend side: specifically, the Playwright browser context hydration, the `browser.screenshot()` call, and the mock CoverMyMeds form navigation loop. These are FastAPI-adjacent tasks within Rishab's backend competency. Abhi retakes full Form Filler ownership at hour 10 once the scaffolding skeleton is functional. This hand-off is pre-agreed at kickoff — Rishab's hours 8–10 plan includes a branch point: "if Abhi Form Filler scaffolding is green, continue Eligibility Agent; if yellow/red, pivot to Form Filler browser skeleton." Rishab carries both task plans into hours 8–10 and the Sync 2 decision point determines which executes.
 
+### Sync 3 (Hour 12) Abhi Triage Protocol — Explicit Drop Sequence
+Abhi carries the heaviest individual load in the plan: HPSE Pass 1 (hours 4–8), flat extraction output (hour 8), Form Filler browser scaffolding (hours 8–10), LLM-driven clinical justification (hours 10–18), HITL checkpoint flow (hours 10–18), and the confidence score composite (hours 10–18). Hour 12 is the earliest point at which his progress can be objectively measured against the hours 10–18 critical path. Sync 3 is therefore converted from a generic "health check" into a **deterministic triage protocol** with three checkpoints, each pre-mapped to a named drop action. Decisions at Sync 3 are not discussed — they are executed.
+
+**Checkpoint A — Form Filler Navigates Mock Server (Binary PASS/FAIL):**
+Does Abhi's Form Filler Agent successfully navigate Pranav's mock CoverMyMeds Express server, capture a screenshot, and fill 5 fields end-to-end (Patient Name, DOB, Diagnosis Code, Procedure Code, Clinical Justification)? Pass means the browser automation substrate is proven against a known-good target. Fail means the MVP core is at material risk.
+
+**Checkpoint B — Clinical Justification LLM Call Produces Valid JSON (Binary PASS/FAIL):**
+Does the clinical justification Claude call, when invoked with the flat extraction policy array + Maria's EMR JSON, return a schema-valid JSON object with `criterion_id`, `satisfied`, `evidence_cited`, and `justification_sentence` fields for every criterion in the flat array? Pass means Claude is answering the graph-informed prompt correctly. Fail means the highest-stakes LLM call in the pipeline is not yet reliable.
+
+**Checkpoint C — Confidence Score Composite Implemented (Binary PASS/FAIL):**
+Is `compute_composite(certainty, semantic_sim, historical_acc)` implemented in `backend/agents/confidence.py` with all three signals wired and the 6 unit tests passing? Pass means HITL thresholding works. Fail means the HITL escalation path cannot distinguish high from low confidence fields.
+
+**Drop Sequence — Executed Immediately at Sync 3:**
+
+| Checkpoint State at Hour 12 | Action Executed (by end of Sync 3) | Owner of Transferred Work | Abhi Retains |
+|---|---|---|---|
+| A✅ B✅ C✅ | No drops. Abhi continues on plan through hours 12–18. | — | All three workstreams |
+| A✅ B✅ C❌ | **Confidence score composite transfers to Rishab** at hour 12. Rishab implements per pre-committed stub (see next subsection). Delivery deadline: hour 14. | Rishab | Form Filler + clinical justification + HITL flow |
+| A✅ B❌ C❌ | Confidence composite → Rishab. Abhi drops the structured JSON clinical justification prompt and reverts to the **pre-committed template-based justification fallback** (authored by Abhi at hour 4 as a committed artifact, `backend/agents/justification_template.py`). Template uses `{criterion_text}` + `{evidence_cited_from_emr}` string substitution over the flat extraction array — no LLM JSON parsing required. | Rishab (confidence) | Form Filler browser work + template substitution + HITL flow |
+| A❌ (any B/C state) | **MVP core at risk.** Execute hour-14 scope gate immediately (2 hours early): cuts 1 + 3 + 4 from §5 Hour-14 Scope Gate fire at hour 12 instead. This frees ~4.5 hours of combined Rishab + Pranav capacity which redirects to: Rishab → Form Filler completion assist on DOM interaction, Pranav → CLI-based HITL prompt (already the cut-2 fallback). Abhi's sole remaining deliverable becomes Form Filler end-to-end on the mock server by hour 16. | Rishab (Form Filler assist), Pranav (CLI HITL) | Form Filler core loop only; HPSE Pass 2 permanently abandoned |
+| A❌ B❌ C❌ | **Tier 2 demo declared at hour 12**, not hour 22. The team stops pursuing Tier 1 and executes Tier 2 explicitly: Form Filler live on mock CoverMyMeds server (not live portal) + Eligibility Agent on Stedi + pre-recorded Status Monitor. This prevents a catastrophic hour-22 surprise and gives 10 hours of runway to polish Tier 2. | Whole team pivots | Tier 2 demo path |
+
+**Why this works:** Every row of this table is a pre-agreed decision, not a discussion. At Sync 3, Abhi reports "A, B, C" in three seconds and the team executes the matching row. Total sync time for triage: under 60 seconds. The longest drop action (template fallback) is fully authored before hour 4 and already committed to the repo, so no row of this table requires writing new code under time pressure — only switching which code path runs.
+
+**Pre-hackathon dependency:** Abhi commits the template fallback (`justification_template.py`) and the confidence score stub + unit tests by hour 4 as non-negotiable sync gates. If these two artifacts are not in the repo at Sync 1 (hour 4), Sync 1 blocks until they are — the triage protocol is inoperable without them.
+
+### Confidence Score Computation: Named Secondary Owner (Rishab)
+The confidence score composite is the smallest, most self-contained, and most hand-offable module in Abhi's workstream. It has zero browser automation dependencies, zero Convex wiring, no LLM prompt engineering beyond the `certainty` output field Abhi has already specified, and a fully-defined mathematical contract. It is the textbook candidate for a named secondary owner.
+
+**Named secondary owner: Rishab Gupta.** Rationale: (1) backend Python competency matches the module exactly (pure function, no UI or browser state); (2) Rishab is already loaded with FastAPI orchestration which runs in the same Python process as the agent code — the confidence module is a direct import for his existing work; (3) Rishab is the Integration Merge Authority and will read every agent output anyway, so he already needs to understand the confidence schema; (4) Pranav is the wrong fit because the module has no frontend/React surface and its hand-off would cost him Mock CoverMyMeds Server SLA compliance.
+
+**Pre-committed stub contract (author: Abhi, by hour 4):**
+```python
+# backend/agents/confidence.py
+HITL_THRESHOLD = 0.8              # Fall back to 0.75 if logprob mode is degraded (see §3)
+W_SELF_REPORTED = 0.5
+W_SEMANTIC_SIM = 0.3
+W_HISTORICAL = 0.2
+
+def compute_composite(
+    self_reported_certainty: float,   # 0.0–1.0 from Claude's {"certainty": X} output
+    semantic_similarity: float,        # 0.0–1.0 from all-MiniLM-L6-v2 cosine sim
+    historical_accuracy: float,        # 0.0–1.0 from Supermemory, 0.5 if unseen (cold-start)
+    logprob_fallback_mode: bool = False,
+) -> float:
+    """Weighted composite confidence. Returns 0.0–1.0. See §3 Confidence Calibration."""
+    # TODO(abhi) — Rishab secondary owner per §10 Sync 3 Triage Protocol
+    raise NotImplementedError
+```
+
+**Pre-committed test contract (author: Abhi, by hour 4, `tests/test_confidence.py`):** 6 parametric test cases covering: (1) all signals = 1.0 → composite = 1.0; (2) all signals = 0.0 → composite = 0.0; (3) cold-start case (historical = 0.5, others high) → composite ≥ 0.85; (4) HITL-trigger boundary (self_reported = 0.7, sim = 0.7, historical = 0.5) → composite < 0.8; (5) logprob fallback mode → weights re-normalized to 0.6/0.4, historical_accuracy argument ignored; (6) type/range validation (negative inputs raise ValueError). These tests are the acceptance criteria whether Abhi or Rishab implements the function — hand-off requires zero design decisions.
+
+**Hand-off trigger:** At Sync 3 (hour 12), if Checkpoint C is FAIL, Rishab stops his current task at the next commit boundary, checks out `backend/agents/confidence.py`, implements the function to make the 6 tests green (estimated effort: 20–40 minutes given the contract is fully specified), and pushes to main by hour 13. Abhi does not context-switch — he continues on Form Filler and clinical justification work without interruption. Rishab returns to his primary workstream (FastAPI orchestration or Form Filler assist, per the Sync 3 drop-sequence row) by hour 13. Total pipeline impact of the hand-off: under 90 minutes of one engineer's time, with zero impact on Abhi's critical path.
+
+**Degraded-mode implementation clause:** If `logprob_fallback_mode=True` is set (because the pre-hackathon logprob availability check at hours 0–2 failed), Rishab's fallback implementation uses the simpler formula `composite = 0.6 * self_reported + 0.4 * semantic_similarity` and ignores `historical_accuracy` entirely. The HITL threshold is simultaneously lowered to 0.75 in config. Both of these behaviors are pre-specified in the test case #5 — Rishab does not make any design calls. This means the confidence score module can be implemented, tested, and merged by a non-primary owner without any architectural consultation whatsoever.
+
+**Why this eliminates Abhi as a single point of failure:** Before this subsection, three of Abhi's six hours 10–18 deliverables (clinical justification, HITL flow, confidence composite) had no named backup. After this subsection: confidence composite has Rishab as named secondary; HITL flow has Pranav's CLI fallback as a pre-written degradation path; clinical justification has the template-based fallback as a committed artifact. Abhi's effective load in the worst-case Sync 3 triage row is reduced from six concurrent deliverables to two (Form Filler + template substitution). No other row in the plan's load map reaches this level of individual concentration after the triage protocol runs.
+
 ### Mock CoverMyMeds Server Dependency SLA
 Abhi's Form Filler Agent test loop is critically dependent on Pranav's mock CoverMyMeds Express server being available. A delay in mock server delivery directly compresses Abhi's hours 8–10 HPSE Pass 2 window (since he cannot test Form Filler integration without it) and his hours 10–18 Form Filler completion work. This dependency is the single highest internal-team risk in the timeline.
 
@@ -862,6 +920,8 @@ Abhi's Form Filler Agent test loop is critically dependent on Pranav's mock Cove
 - If Status Monitor Agent is not complete by hour 20, it is cut — demo uses Tier 2 fallback with mock status polling.
 - If Form Filler Agent encounters critical portal issues, we pivot to a screen-recorded demo with live narration of the architecture.
 - **Pre-hackathon:** Bot detection probe session on CoverMyMeds will be completed before the hackathon starts to eliminate the single highest-risk unknown.
+- **Pre-hackathon (hour −1):** Abhi commits two pre-authored fallback artifacts to main before the clock starts: (1) `backend/agents/confidence.py` stub with full docstring contract + 6 parametric unit tests, (2) `backend/agents/justification_template.py` template-substitution fallback. These artifacts are the activation triggers for the Sync 3 Abhi Triage Protocol — the protocol is inoperable without them, so they are treated as hard pre-hackathon blockers equivalent to the bot detection probe.
+- **Individual load ceiling enforcement:** No single engineer carries more than 2 concurrent critical-path deliverables after Sync 3. The Sync 3 Abhi Triage Protocol (see §10) is the mechanism that enforces this ceiling — if triage would leave Abhi above 2 concurrent critical-path items in any row, additional drops cascade until the ceiling holds. This is the plan's structural guarantee against individual-owner failure modes.
 
 ## 11. Risk Assessment
 - **Risk:** Agent hallucinations during data entry.
