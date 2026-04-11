@@ -313,6 +313,115 @@ Response:
   - `successful_patterns`
   - `memory_enabled`
 
+## Error Response Shape
+
+All error responses use a consistent structure:
+
+```json
+{
+  "detail": "Human-readable error description"
+}
+```
+
+Standard HTTP status codes:
+
+| Code | Meaning | When |
+|------|---------|------|
+| 400 | Bad Request | Missing env vars, invalid file type |
+| 401 | Unauthorized | Missing `X-API-Key` header when auth is enabled |
+| 403 | Forbidden | Invalid API key |
+| 404 | Not Found | Resource does not exist |
+| 409 | Conflict | Duplicate active PA submission for same (mrn, portal) |
+| 422 | Unprocessable Entity | Validation/semantic errors in request body |
+| 502 | Bad Gateway | External service failure (MiniMax, etc.) |
+
+## EHR Integration (v1)
+
+### `POST /api/v1/pa-requests`
+
+Purpose:
+
+- accepts PA workflow requests from external EHR systems using a standardized schema
+- maps EHR data to the internal patient/PA model and dispatches through the existing orchestrator
+
+Body:
+
+```json
+{
+  "patient": {
+    "first_name": "Maria",
+    "last_name": "Santos",
+    "date_of_birth": "1972-03-15",
+    "member_id": "UHC-9928374",
+    "group_number": "GRP-44210"
+  },
+  "clinical": {
+    "diagnosis_codes": ["C50.911"],
+    "procedure_codes": ["J9271"],
+    "clinical_notes": "Patient presents with...",
+    "supporting_documents": []
+  },
+  "provider": {
+    "npi": "1234567890",
+    "tax_id": "XX-XXXXXXX",
+    "facility_name": "Dallas Oncology Associates"
+  },
+  "payer": {
+    "name": "UnitedHealthcare",
+    "portal": "covermymeds"
+  },
+  "webhook_url": "https://ehr.example.com/webhooks/priorflow"
+}
+```
+
+Response `201`:
+
+```json
+{
+  "workflow_id": "uuid",
+  "status": "queued",
+  "tracking_url": "/api/v1/pa-requests/{workflow_id}"
+}
+```
+
+Errors:
+
+- `409` if an active PA (status `pending` or `submitted`) already exists for the same patient and portal
+- `422` if required clinical fields are missing (e.g. no diagnosis codes)
+
+## Outbound Webhook Contract
+
+When a caller includes `webhook_url` in `POST /api/v1/pa-requests`, PriorFlow sends a POST to that URL on every workflow status transition.
+
+Webhook payload:
+
+```json
+{
+  "event": "workflow.status_changed",
+  "workflow_id": "uuid",
+  "timestamp": "ISO-8601",
+  "old_status": "form_fill",
+  "new_status": "monitoring",
+  "action_required": false,
+  "data": {
+    "submission_id": "CMM-2024-XXXX",
+    "payer": "UnitedHealthcare",
+    "procedure_code": "J9271",
+    "tracking_url": "/api/v1/pa-requests/{workflow_id}"
+  }
+}
+```
+
+Headers:
+
+- `Content-Type: application/json`
+- `X-PriorFlow-Signature: sha256=<HMAC-SHA256 of body>`
+- `X-PriorFlow-Event: workflow.status_changed`
+
+Delivery: at-least-once semantics with exponential backoff retries.
+
+> **Current status:** The webhook event model (`WebhookEvent` in `shared/models.py`) and contract are defined. Outbound delivery with retry infrastructure is planned for post-hackathon.
+
 ## Response Compatibility Notes
 
 - Reimplementation should preserve current route paths and basic response shapes.
