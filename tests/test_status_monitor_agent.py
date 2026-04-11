@@ -22,6 +22,11 @@ async def test_monitor_covermymeds_requires_api_key(monkeypatch):
     monkeypatch.delenv("BROWSER_USE_API_KEY", raising=False)
     monkeypatch.setattr(
         status_monitor,
+        "get_env_value",
+        lambda key, default="": "" if key == "BROWSER_USE_API_KEY" else default,
+    )
+    monkeypatch.setattr(
+        status_monitor,
         "get_sensitive_data",
         lambda: {"cmm_username": "user", "cmm_password": "pass"},
     )

@@ -7,13 +7,10 @@ detects status changes, and sends alerts via Agentmail.
 Owned by Dev 2.
 """
 
-import os
 import re
 from datetime import datetime, UTC
 
-from dotenv import load_dotenv
-
-from agents.base import get_sensitive_data
+from agents.base import get_sensitive_data, get_env_value
 from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
 from shared.constants import (
@@ -39,8 +36,6 @@ except Exception:  # noqa: BLE001
             return fn
 
         return _decorator
-
-load_dotenv()
 
 def _build_task_prompt(mrn: str, patient_name: str) -> str:
     return f"""
@@ -122,7 +117,7 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
             }
         )
 
-    api_key = os.getenv("BROWSER_USE_API_KEY", "").strip()
+    api_key = get_env_value("BROWSER_USE_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("BROWSER_USE_API_KEY is not configured")
 
@@ -130,10 +125,10 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
     if not sensitive.get("cmm_username") or not sensitive.get("cmm_password"):
         raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
 
-    profile_id = os.getenv("BROWSER_USE_PROFILE_ID") or None
+    profile_id = get_env_value("BROWSER_USE_PROFILE_ID") or None
     model = (
-        os.getenv("BROWSER_USE_MODEL")
-        or os.getenv("BROWSER_USE_LLM")
+        get_env_value("BROWSER_USE_MODEL")
+        or get_env_value("BROWSER_USE_LLM")
         or "claude-sonnet-4.6"
     )
     task_prompt = _build_task_prompt(mrn, patient_name)

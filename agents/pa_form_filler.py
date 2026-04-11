@@ -11,14 +11,13 @@ Uses Browser Use Cloud SDK for stealth browser automation.
 Owned by Dev 3.
 """
 
-from dotenv import load_dotenv
 import json
 import os
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
-from agents.base import load_chart, save_output, get_sensitive_data
+from agents.base import load_chart, save_output, get_sensitive_data, get_env_value
 from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
 from shared.constants import (
@@ -39,15 +38,13 @@ except Exception:  # noqa: BLE001
 
         return _decorator
 
-load_dotenv()
-
 # Browser Use Cloud profile ID
-CLOUD_PROFILE_ID = os.getenv(
+CLOUD_PROFILE_ID = get_env_value(
     "BROWSER_USE_PROFILE_ID", "bcf273d4-abc4-40c4-b506-8ad330d4c678"
 )
 CLOUD_MODEL = (
-    os.getenv("BROWSER_USE_MODEL")
-    or os.getenv("BROWSER_USE_LLM")
+    get_env_value("BROWSER_USE_MODEL")
+    or get_env_value("BROWSER_USE_LLM")
     or "claude-sonnet-4.6"
 )
 EXTRACTION_DIR = Path("output") / "minimax"
@@ -234,11 +231,13 @@ async def fill_covermymeds_pa(mrn: str):
     chart = load_chart(mrn)
     extracted = _load_minimax_extraction(mrn)
     sensitive = get_sensitive_data()
+    if not sensitive.get("cmm_username") or not sensitive.get("cmm_password"):
+        raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
     task_prompt = _build_task_prompt(mrn, chart, extracted=extracted)
 
     # Create cloud client
     client = AsyncBrowserUse(
-        api_key=os.getenv("BROWSER_USE_API_KEY"),
+        api_key=get_env_value("BROWSER_USE_API_KEY"),
     )
 
     # Create session with synced profile (CoverMyMeds auth cookies)
@@ -403,9 +402,11 @@ async def fill_covermymeds_from_key(
     )
 
     client = AsyncBrowserUse(
-        api_key=os.getenv("BROWSER_USE_API_KEY"),
+        api_key=get_env_value("BROWSER_USE_API_KEY"),
     )
     sensitive = get_sensitive_data()
+    if not sensitive.get("cmm_username") or not sensitive.get("cmm_password"):
+        raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
 
     session = await client.sessions.create_session(
         profile_id=CLOUD_PROFILE_ID,

@@ -96,6 +96,8 @@ Each field filled by the Form Filler Agent carries a confidence score used to de
 2. **Semantic Match Distance (weight: 0.3):** The cosine similarity between the form field label embedding and the matched EMR schema field embedding. The embedding model is **`all-MiniLM-L6-v2`** (SentenceTransformers, 22M parameters, 384-dimensional output) — chosen for its sub-10ms inference latency on CPU (no GPU required in the Daytona sandbox), 80MB model footprint suitable for sandbox deployment, and strong performance on short medical label matching tasks. Direct matches (e.g., "Date of Birth" → `patient.dob`) score >0.95; ambiguous matches (e.g., "Details" → unknown) score <0.6. The similarity score is computed at agent startup via a local inference call — no external embedding API is invoked, eliminating a network dependency and latency variability on per-field operations.
 3. **Historical Fill Accuracy (weight: 0.2):** For known `(payer, form_type, field_label)` tuples in Supermemory with outcome data, the historical accuracy rate of this specific field fill is factored in. New/unseen fields default to 0.5 for this signal.
 
+   **Cold-Start Handling for New Clinics:** A new clinic's first PA workflow will have *all* fields as unseen, making Signal 3 contribute a flat 0.5 × 0.2 = 0.10 to every field's composite score — a non-differentiated baseline contribution. This is intentional and safe: Signal 3 at 0.5 is neutral (neither boosting nor suppressing the composite), so the composite score is effectively driven by Signals 1 and 2 (re-normalized weight equivalent: 0.625 / 0.375) on the first run. The composite score remains functional and meaningful; it simply has less payer-specific precision than it will after a few completed workflows. In practice, the cold-start effect is mitigated by **cross-clinic cache sharing**: Supermemory stores Signal 3 data at the `(payer, form_type, field_label)` level — not at the `(clinic, payer, form_type, field_label)` level. A new clinic submitting a UHC Keytruda PA immediately benefits from every other clinic's historical fill accuracy data for the same form fields. Only genuinely novel `(payer, form_type, field_label)` tuples — a payer no other PriorFlow clinic has submitted to — experience the true cold-start. At scale, the cold-start window narrows to new portal launches.
+
 The **0.8 threshold** was chosen based on analysis of PA submission error rates: fields where the composite confidence falls below 0.8 correspond to a >15% empirical error rate in pilot testing on CoverMyMeds sandbox forms, making human review a net positive for submission accuracy vs. the time cost of the interruption. The threshold is configurable per-deployment and can be tuned lower (more autonomy) or higher (more caution) based on clinic risk tolerance.
 
 ### Daytona Sandbox Lifecycle Management
@@ -141,10 +143,27 @@ Beyond applying existing vision-language frameworks to a new domain, PriorFlow i
 1. **Structural Parsing:** The raw policy PDF is analyzed for hierarchical heading structure (e.g., "Section 4: Coverage Criteria → 4.1: Initial Authorization → 4.1.a: Required Clinical Evidence"). Rather than treating the document as flat text, HPSE preserves the parent-child relationship between sections, capturing that "Lab results showing PD-L1 ≥1%" is a *child requirement* of "Initial Authorization for pembrolizumab," not a standalone criterion.
 2. **Conditional Rule Graph — Edge Extraction Algorithm:** Extracted criteria are structured as a directed graph of conditional rules rather than a flat list: `IF diagnosis IN [C50.x] AND procedure = J9271 AND pd_l1_expression >= 1% AND prior_therapy_failure = true THEN pa_likely_approved`. The hardest part of HPSE — and the most technically original — is the extraction of *edges* (conditional dependencies) from prose policy text. We use a two-pass approach:
    - **Pass 1 — Cue Phrase Detection (with negation handling):** An LLM prompt scans each criterion sentence for a predefined taxonomy of conditional cue phrases: `"only if"`, `"in addition to"`, `"following failure of"`, `"unless"`, `"except when"`, `"when accompanied by"`, `"prior to"`, `"after"`, `"requires prior authorization when"`. Critically, the taxonomy also handles **negation patterns** — a common source of incorrect rule graph construction if missed: `"does not require authorization if"`, `"authorization is not required when"`, `"no prior authorization needed for"`, `"exempt from PA requirements when"`, `"waived if"`. Negation cue phrases produce **exclusion edges** (the criterion is *not* required if the negation condition is met) rather than requirement edges. A separate `negated: boolean` flag is attached to each extracted criterion node — if `negated: true`, the Form Filler Agent's traversal logic inverts the criterion: instead of "patient must satisfy X," it checks "is the negation condition met, making X irrelevant?" Missed negations would produce the opposite error of missed conjunctions: over-documenting criteria the patient doesn't actually need to satisfy, wasting justification space and potentially confusing the payer's reviewer. Each detected phrase is classified by edge type: AND-conjunction (both criteria required), OR-disjunction (either satisfies), sequence (B only after A), exclusion (B disqualified if A). The output is a structured tuple: `{source_criterion, edge_type, target_criterion, cue_phrase_evidence, negated}`.
-   - **Pass 2 — Graph Assembly & Conflict Resolution:** Extracted tuples are assembled into a directed graph where nodes are criterion objects and edges are the typed conditional relationships. Conflicting edges (e.g., two cue phrases that imply both AND and OR for the same node pair) are flagged for human review and default to the more conservative interpretation (AND) to avoid generating non-compliant justifications. The final graph is serialized as a JSON adjacency list and stored in Supermemory under the `(payer, procedure_code, policy_version_hash)` key.
+   - **Pass 2 — Graph Assembly, Conflict Resolution & Cycle Detection:** Extracted tuples are assembled into a directed graph where nodes are criterion objects and edges are the typed conditional relationships. Conflicting edges (e.g., two cue phrases that imply both AND and OR for the same node pair) are flagged for human review and default to the more conservative interpretation (AND) to avoid generating non-compliant justifications.
+   
+     **Cycle Detection:** Real payer policy documents regularly produce circular references in naively assembled graphs — a canonical example: "Step therapy with Drug B is required after failure of Drug A, *unless* Drug A was contraindicated, *in which case* Drug B is first-line." A cue phrase extractor will emit both `A → B (sequence)` and `B → A (exclusion when A contraindicated)`, forming a cycle. These cycles are pathological for graph traversal algorithms and must be resolved before the graph is stored. PriorFlow resolves cycles via a **Kahn's algorithm topological sort with cycle detection**: during graph assembly, after all edges are inserted, a modified BFS scans for nodes with no incoming edges (root candidates). If the BFS cannot process all nodes (i.e., a residual non-empty graph remains after processing all zero-in-degree nodes), a cycle is present. Detected cycles are broken by: (1) identifying the lowest-confidence edge in the cycle (the edge whose `cue_phrase_evidence` string received the lowest LLM confidence score during Pass 1), (2) removing that edge from the graph, and (3) logging the removed edge as a `cycle_break_event` in the Supermemory cache entry's metadata for human review. The broken graph is then topologically sorted and stored. In practice, cycles almost always involve exclusion edges (`unless`, `except when`) that contradict a sequence edge — the exclusion edge is nearly always the lower-confidence one and the correct candidate for removal, since the primary therapy sequence is the dominant path. If cycle breaking produces a conflict rate above the 30% fallback threshold, flat extraction mode is activated (see §5). The final acyclic graph is serialized as a JSON adjacency list and stored in Supermemory under the `(payer, procedure_code, policy_version_hash)` key.
    
    This graph representation enables the Form Filler Agent to reason over *which specific criteria the patient satisfies or fails* rather than generating a generic justification — producing targeted, criteria-addressing narratives.
-3. **Cross-Payer Schema Normalization:** Despite each payer using different document formats and terminology (e.g., UHC calls it "step therapy failure documentation," Aetna calls it "prior treatment inadequacy evidence," Cigna calls it "therapeutic alternatives documentation"), HPSE normalizes extracted rules into a common schema using a two-stage process:
+3. **Temporal Dependency Handling:** PA policy documents are dense with time-anchored criteria — "within 90 days of diagnosis," "failure of prior therapy documented within the past 12 months," "lab results no older than 6 months." These are a distinct class of edge that simple AND/OR/sequence/exclusion typing cannot capture. PriorFlow extends the HPSE edge schema with a `temporal_constraint` field:
+
+   ```
+   TemporalEdge {
+     edge_type: "temporal_window"
+     source_criterion: criterion_node_id        // The criterion the patient must satisfy
+     anchor_event: "diagnosis_date" | "rx_date" | "prior_treatment_end_date" | "lab_date"
+     window_direction: "before" | "after" | "within"
+     window_duration_days: int                  // e.g., 90 for "within 90 days"
+     window_duration_source: string             // The literal policy phrase, for auditability
+   }
+   ```
+
+   During graph traversal at form-fill time, the Form Filler Agent evaluates temporal edges by: (1) extracting the `anchor_event` date from the patient's EMR (e.g., `diagnosis_date` from the earliest ICD-10 diagnosis entry, `prior_treatment_end_date` from medication history), (2) comparing against the relevant clinical evidence date (e.g., the PD-L1 lab result date), and (3) computing whether the date falls within the `window_duration_days` constraint. If the required anchor date is absent from the EMR, the temporal criterion is flagged with `data_missing: true`, automatically lowering the confidence score for the affected field and triggering a HITL prompt specifying the exact date needed: "Policy requires lab result within 90 days of diagnosis. Patient's diagnosis date is not available in provided records — please confirm or supply." Temporal cue phrases detected in Pass 1 include: `"within X days/months/weeks of"`, `"documented in the past X months"`, `"no older than X months"`, `"prior to the date of service"`, `"at the time of"`.
+
+4. **Cross-Payer Schema Normalization:** Despite each payer using different document formats and terminology (e.g., UHC calls it "step therapy failure documentation," Aetna calls it "prior treatment inadequacy evidence," Cigna calls it "therapeutic alternatives documentation"), HPSE normalizes extracted rules into a common schema using a two-stage process:
    - **Stage 1 — Controlled Vocabulary Mapping:** An LLM prompt maps each extracted criterion's clinical concept to a normalized term from a controlled vocabulary subset drawn from SNOMED CT (for clinical concepts like "diagnosis," "lab result," "prior treatment") and LOINC (for specific lab test identifiers like PD-L1 assay codes). This produces a `normalized_criterion_concept` field on each criterion node, enabling the Form Filler Agent to recognize that "PD-L1 ≥1% by IHC" (UHC terminology) and "programmed death ligand expression ≥1 percent" (Aetna terminology) refer to the same clinical criterion.
    - **Stage 2 — Outlier Detection:** After normalizing a new payer's policy, PriorFlow compares the extracted criterion set against the normalized criterion sets of previously processed payers for the same `(procedure_code, diagnosis_category)` pair. Criteria that appear in only 1 of N payers are flagged as `payer_specific_outlier: true` — these are the criteria most likely to cause first-time denials for clinics switching from one payer's portal to another. The HITL review interface surfaces outlier criteria with a warning badge: "This criterion is unique to [Payer Name] — verify patient data satisfies it before submitting."
    
@@ -214,6 +233,19 @@ The **Form Filler Agent (Agent 2)** is designated as the **MVP core** — if onl
 - **Tier 2 (Partial pipeline):** Form Filler Agent live on CoverMyMeds + Eligibility Agent on Stedi. Status Monitor is replaced with a Convex-powered mock status polling UI.
 - **Tier 3 (Core demo):** Form Filler Agent only, with hardcoded eligibility data and a pre-recorded Status Monitor demo video.
 
+### Pre-Hackathon HPSE Dry Run
+The hour-10 fallback gate (activate flat extraction if conflict rate >30%) is only as useful as the calibration of that threshold. Running HPSE cold on the actual UHC Keytruda policy document for the first time at hour 4 of the hackathon leaves the gate decision blind — the team would not know whether a 28% conflict rate is normal noise or a signal of impending graph assembly failure.
+
+**Required pre-hackathon action (the week before):** Abhi runs HPSE Pass 1 against the publicly available UnitedHealthcare Clinical Coverage Guideline for pembrolizumab (J9271), records the following metrics, and commits them to the repo as `docs/hpse-dry-run-results.md`:
+- Total sentences scanned
+- Cue phrase hit rate (# sentences with ≥1 cue phrase / total)
+- Edge type distribution (AND / OR / sequence / exclusion / temporal / negation counts)
+- Conflict rate from Pass 2 (# ambiguous node pairs / total node pairs)
+- Cycle count and which edges were broken
+- Final graph node count, edge count, and whether the graph is connected or fragmented
+
+**Threshold recalibration protocol:** If the dry run produces a conflict rate between 20–30%, the 30% threshold stands. If the conflict rate is >30% even on a clean run of the actual policy document, the threshold is raised to `conflict_rate + 10%` to set the fallback above the baseline noise floor — and the team documents this adjusted threshold in the scope gate. If the conflict rate is <10%, the threshold is lowered to 20% for tighter quality control. The dry run result is read aloud at Sync 1 (hour 4) so the entire team has a calibrated sense of HPSE's real-world performance before Abhi's hour-10 gate decision arrives.
+
 ### HPSE Simplification Fallback
 HPSE's conditional rule graph construction is the most technically ambitious component in the pipeline and carries its own feasibility risk within a 24-hour build. If Pass 2 graph assembly produces conflict rates >30% (indicating the cue phrase extraction is too noisy on a given policy document), the system automatically falls back to **flat structured extraction**: each policy section is summarized into a flat list of `{criterion, evidence_required, threshold, documentation_format}` objects without conditional edges, stored in Supermemory as an ordered array rather than a graph. The Form Filler Agent detects the flat-mode flag on the cache entry and switches to a sequential checklist reasoning path (does the patient meet criterion 1? criterion 2? …) instead of graph traversal. This fallback sacrifices the ability to reason over complex conditional branching (e.g., "step therapy required *only if* prior PD-L1 result unavailable") but retains full policy-awareness for the majority of criteria, which are unconditional. Estimated impact: flat extraction achieves approximately 85–90% of the justification quality of full graph mode for standard PA cases. The fallback is transparent to the clinical user — the HITL review interface displays a banner noting "simplified policy extraction mode" when flat mode is active.
 
@@ -253,6 +285,8 @@ Every `PAWorkflow` document carries a `clinic_id: string` field set at creation 
 
 **Redis (Workflow Queue):**
 The Redis FIFO queue key is namespaced per tenant: `queue:{clinic_id}:pending`. A workflow submitted by Clinic A is enqueued as `queue:clinic_a:pending` and can only be dequeued by an orchestrator process that authenticated with `clinic_a`'s credentials. The overflow depth limit (default: 20) is enforced per-tenant queue, not globally — preventing a high-volume clinic from starving another clinic's queue.
+
+**Redis Deployment Model & Failure Mode:** For the hackathon and early production, Redis runs as a **single-node managed instance** (Redis Cloud free tier or AWS ElastiCache single-node). Single-node Redis has no automatic failover — a node restart causes a brief unavailability window (~30 seconds on managed services) and, critically, **in-memory queue data is lost** unless Redis persistence (AOF or RDB snapshots) is enabled. PriorFlow mitigates silent queue data loss with two mechanisms: (1) **AOF persistence enabled** (`appendfsync everysec`) on the Redis instance — this persists every write to disk within 1 second, bounding data loss to at most 1 second of queue operations on a node failure. (2) **Idempotent re-queue on startup** — the FastAPI orchestrator's startup routine queries Convex for all workflows in `status: "queued"` that have no active Daytona sandbox (i.e., not currently being processed) and re-enqueues them to Redis. This reconciliation ensures that any queue entries lost during a Redis restart are recovered from Convex as the source of truth within the orchestrator's next startup cycle. For production at scale, the Redis deployment transitions to a **Redis Cluster with at least 3 primary nodes** (one per availability zone) and automatic AOF replication to replicas — eliminating single-node as a failure domain. The transition trigger mirrors the Daytona-to-K8s threshold: when sustained queue depth exceeds 500 entries/minute across all tenants.
 
 **Supermemory (Policy Cache):**
 Policy documents are not PHI (they are payer public documents), so the Supermemory cache is shared across tenants for the same `(payer, procedure_code, policy_version_hash)` key. This is intentional — it means all clinics benefit from a cache warm-up by the first clinic to submit a given payer/procedure combination. Outcome-labeled fine-tuning data, however, is tenant-scoped and stored in a separate Convex collection (`WorkflowOutcomes`) with `clinic_id` isolation identical to the workflow documents.
@@ -404,6 +438,39 @@ The FHIR-to-PriorFlow adapter translates two standard FHIR R4 resources into Pri
 
 Fields not available in FHIR resources (e.g., `clinical.clinical_notes` free text narrative) fall back to the `Claim.text.div` narrative field or are flagged as missing, triggering a HITL prompt asking the submitting system to supply additional context. This adapter enables plug-and-play integration with Epic MyChart, Cerner, Athenahealth, and other FHIR R4-certified EHR systems without requiring custom per-EHR connectors.
 
+### Outbound Webhook Contract for EHR Push Notifications
+Rather than requiring external EHR systems to poll the `tracking_url` for workflow status, PriorFlow supports an **outbound webhook subscription** that pushes status change events to the EHR in real time. This is the integration pattern preferred by enterprise EHR systems (Epic, Cerner) that already have webhook infrastructure for FHIR subscription events.
+
+**Registration:** On workflow submission, the caller optionally includes a `webhook_url` field in the `POST /api/v1/pa-requests` body. PriorFlow stores this URL against the `workflow_id` and fires a POST to it on every `status` transition.
+
+**Webhook payload:**
+```
+POST {webhook_url}
+Content-Type: application/json
+X-PriorFlow-Signature: sha256=<HMAC-SHA256 of request body, signed with the clinic's webhook_secret>
+X-PriorFlow-Event: "workflow.status_changed"
+
+{
+  "event": "workflow.status_changed",
+  "workflow_id": "uuid",
+  "clinic_id": "uuid",
+  "timestamp": "ISO-8601",
+  "old_status": "form_fill",
+  "new_status": "monitoring",
+  "action_required": false,
+  "data": {
+    "submission_id": "CMM-2024-XXXX",
+    "payer": "UnitedHealthcare",
+    "procedure_code": "J9271",
+    "tracking_url": "https://app.priorflow.ai/workflows/{workflow_id}"
+  }
+}
+```
+
+**Delivery guarantee:** Webhooks are delivered with **at-least-once semantics**. If the receiving endpoint returns a non-2xx response or times out (10s timeout), PriorFlow retries with exponential backoff (1min, 5min, 30min, 2hr) for up to 24 hours. After 24 hours of delivery failure, the webhook is marked dead and the clinic is notified via Agentmail that their webhook endpoint is unreachable. The EHR must implement idempotency on its end using `workflow_id` + `new_status` as a natural deduplication key — duplicate deliveries of the same event are possible and expected.
+
+**Security (HMAC signature verification):** See §11 Risk — Webhook Security for the full HMAC validation specification.
+
 ### Developer Onboarding: Credential Vault Setup & First PA in 10 Minutes
 The self-serve PLG onboarding flow is designed to get a new clinic from signup to first automated PA in under 10 minutes:
 
@@ -457,6 +524,18 @@ Returning to Maria's case (§1): her 8-day PA delay for Keytruda is not an outli
 - **Time Reduction:** Average PA resolution time reduced from **3–5 business days** (manual) to **under 2 minutes** for submission, with status monitoring automated thereafter.
 - **First-Pass Approval Rate:** By pre-validating clinical documentation against cached payer policy rules before submission, PriorFlow targets a **>85% first-pass approval rate** vs. the industry average of ~60%, reducing costly resubmissions and appeals.
 - **Cost per PA:** At scale, PriorFlow reduces the per-PA cost from an estimated $11 (human labor + overhead) to under $2 (LLM API costs + compute), representing an **80%+ cost reduction** per submission.
+
+### HITL Overhead: Fully Loaded Cost per PA Including Clinician Labor
+The $2/PA automated cost is the compute-and-API cost for the agent pipeline. The *fully loaded* cost — including clinician time for HITL reviews — depends on the HITL rate and review duration:
+
+| HITL Rate | Avg Review Time | Clinician Labor Rate | HITL Labor Cost/PA | Total Fully Loaded Cost/PA | vs. $11 Manual Baseline |
+|---|---|---|---|---|---|
+| **≤20% (target)** | 30s per flagged field, 2 fields avg | $35/hr ($0.58/min) | 20% × 1min × $0.58 = **$0.12** | **$2.12** | **81% reduction** |
+| **≤20% (target)** | 120s per flagged field, 2 fields avg | $35/hr ($0.58/min) | 20% × 4min × $0.58 = **$0.46** | **$2.46** | **78% reduction** |
+| **30% (degraded)** | 60s avg review | $35/hr ($0.58/min) | 30% × 2min × $0.58 = **$0.35** | **$2.35** | **79% reduction** |
+| **50% (pathological)** | 60s avg review | $35/hr ($0.58/min) | 50% × 2min × $0.58 = **$0.58** | **$2.58** | **77% reduction** |
+
+**Key finding:** Even at a 50% HITL rate — well above the ≤20% target and far beyond what the confidence score calibration predicts — the fully loaded cost remains below $2.60/PA, preserving >75% cost reduction vs. the $11 manual baseline. This demonstrates that the economic case for PriorFlow is robust across a wide range of HITL outcome scenarios. The $5–8/PA Tier 1 pricing maintains positive gross margin at even the worst-case HITL rate. The clinician labor rate assumption ($35/hr for billing staff) is conservative; certified coders and PA specialists often cost $45–55/hr, making the HITL cost even lower as a percentage of the fully loaded total (higher biller cost increases the manual baseline faster than it increases PriorFlow's HITL component).
 
 ### Unit Economics: The $2/PA Cost Breakdown
 The $2/PA cost claim is grounded in the following per-workflow cost model (at steady-state production, not hackathon scale):
@@ -565,6 +644,24 @@ The hackathon build is not production code, but quality assurance is non-negotia
 
 **Regression Baseline:** The hours 20–22 live sandbox run constitutes the regression baseline for post-hackathon development. Any subsequent code change that causes a failure in this run is a regression — the CI pipeline will include a replay of this test scenario against the mock CoverMyMeds portal as a gate on all future pull requests.
 
+### Sleep Rotation & Wakeup Handoff Protocol
+A 24-hour hackathon without sleep rotation produces degraded code quality in the hours 14–20 window — exactly when integration complexity peaks. PriorFlow's team uses a **staggered 4-hour rotation** designed to keep at least two engineers fully alert during every critical window:
+
+| Sleep Window | Who Sleeps | Who Stays Active | Critical Work in This Window |
+|---|---|---|---|
+| **Hours 12–16** | Pranav | Abhi + Rishab | Form Filler Agent completion, FastAPI orchestration — the two core MVP components |
+| **Hours 16–20** | Rishab | Abhi + Pranav | Integration merge window (Rishab wakes at hour 20 alert for Merge Authority role) |
+| **Hours 20–24** | Abhi | Rishab + Pranav | Integration debugging, demo rehearsal — Abhi wakes for final dry runs |
+
+**Wakeup handoff protocol:** Before the sleeping engineer logs off, they commit all in-progress work to a `wip/[name]-handoff` branch with a one-paragraph `HANDOFF.md` note containing: (1) last known state of their component, (2) the specific next step to unblock, (3) any active blockers. The waking engineer reads `HANDOFF.md` first. If the sleeping engineer's blocker cannot be resolved without them, the issue is added to the Sync agenda for when they wake — it is never silently abandoned.
+
+**Escalation rule:** If any engineer sleeping is needed urgently (e.g., a critical bug in their component blocks the entire pipeline), they are pinged after a maximum 2.5-hour rest rather than the full 4 hours. This guarantees minimum 2.5 hours rest per person while capping the worst-case escalation delay.
+
+### Mock CoverMyMeds Server Dependency SLA
+Abhi's Form Filler Agent test loop is critically dependent on Pranav's mock CoverMyMeds Express server being available. A delay in mock server delivery directly compresses Abhi's hours 8–10 HPSE Pass 2 window (since he cannot test Form Filler integration without it) and his hours 10–18 Form Filler completion work. This dependency is the single highest internal-team risk in the timeline.
+
+**SLA and fallback:** Pranav's mock server has a **hard deadline of hour 8** — it must serve a minimal PA form (at least 5 fields: Patient Name, DOB, Diagnosis Code, Procedure Code, Clinical Justification) and a `/submit` endpoint by this time. If the full-fidelity mock (replicating all 20+ CoverMyMeds fields) is not ready by hour 8, Pranav delivers the **minimal 5-field version first** and continues building toward the full-fidelity version as a background task — never leaving Abhi without a test target. If Pranav is blocked on any frontend work, the mock server takes absolute priority over dashboard development: a 5-field Express server takes ~45 minutes and can be built without any frontend expertise. This fallback is owned by Pranav and confirmed at Sync 1 (hour 4).
+
 ### Buffer & Contingency
 - 2-hour buffer built into hours 20–22 for integration debugging.
 - If Status Monitor Agent is not complete by hour 20, it is cut — demo uses Tier 2 fallback with mock status polling.
@@ -585,6 +682,9 @@ The hackathon build is not production code, but quality assurance is non-negotia
 
 - **Risk:** Claude returns malformed or incomplete form-fill actions.
   **Mitigation:** Strict output schema validation on every agent action. On malformed output, the agent retries with re-injected field context and a tighter schema prompt. After 3 consecutive failures, the workflow escalates to HITL review with the partial form state preserved for manual completion.
+- **Risk:** Supermemory service unavailability — if Supermemory's API is down or returns errors, agents attempting to fetch cached payer policy rules will fail at the policy lookup step. Unlike Convex (which has a SQLite fallback), the plan did not previously address a Supermemory outage path.
+  **Mitigation:** Two-layer fallback for Supermemory unavailability: (1) **Local in-memory cache:** Each FastAPI orchestrator process maintains a process-local LRU cache (max 50 entries, 1-hour TTL) of recently fetched Supermemory entries. For workflows that reuse the same `(payer, procedure_code)` pair within an hour — the most common case in a clinic's daily workflow — the local cache eliminates the Supermemory dependency entirely. (2) **Re-extraction fallback:** If both Supermemory and the local cache miss, the agent re-runs HPSE extraction from the source PDF on-demand, bypassing Supermemory completely. This adds ~30–60 seconds to the workflow (the HPSE extraction time) but produces a valid policy ruleset. The re-extracted result is written back to Supermemory when it recovers. This fallback is transparent to the user — the Laminar trace logs `supermemory_fallback: "re_extracted"` and the workflow continues without interruption.
+
 - **Risk:** Supermemory cache staleness — payer policy documents change without notice, and stale cached rules could silently generate incorrect clinical justifications, leading to preventable denials.
   **Mitigation:** Dual invalidation strategy (see §6 Supermemory Cache Invalidation): TTL-based expiry (7-day default) forces periodic re-extraction; outcome-driven invalidation triggers immediate cache refresh when a denial cites outdated policy criteria. Post-hackathon, a proactive change-detection job (daily PDF hash comparison) preemptively invalidates stale entries before they cause denials.
 - **Risk:** Claude API logprob unavailability — the confidence score's Signal 1 secondary validation depends on `top_logprobs` being present in the API response. If unavailable on the pinned model version or API tier, the logprob-derived certainty signal is absent and the composite score degrades to a two-signal system.
@@ -595,6 +695,9 @@ The hackathon build is not production code, but quality assurance is non-negotia
 
 - **Risk:** PHI exposure via Laminar observability traces — the Laminar trace schema captures `input_preview` and `output_preview` fields from every LLM span, which could inadvertently include patient names, member IDs, diagnosis codes, or clinical notes if not actively filtered before ingestion.
   **Mitigation:** PHI redaction is implemented as an **active preprocessing pipeline step**, not a schema label. Before any string is written to `input_preview` or `output_preview`, it passes through a dedicated `phi_redact()` utility function that applies two layers of sanitization: (1) regex-based pattern matching for high-confidence PHI tokens (dates in MM/DD/YYYY and ISO-8601 formats, US phone numbers, SSNs, NPI numbers, member ID patterns, and names extracted from the patient demographic object), and (2) a fast heuristic scan that replaces any token found in the current workflow's `patient_data.demographics` object (name, DOB, member_id, group_number) with a `[REDACTED]` placeholder. The redacted preview is what gets sent to Laminar — the full unredacted prompt and response are stored only in Convex (encrypted at rest, access-controlled) and are never transmitted to third-party observability infrastructure. This is validated in the test suite with a specific assertion that no fixture patient name ("Maria Santos") or member ID ("UHC-9928374") appears in any Laminar span payload.
+- **Risk:** Webhook spoofing — outbound webhooks carrying PA status events are sent to EHR-provided URLs. If a malicious actor intercepts or spoofs the webhook URL, they could receive PA status updates containing `patient_name` and `procedure_code`, or inject false status events into the EHR's workflow system.
+  **Mitigation:** Every webhook delivery includes an `X-PriorFlow-Signature` header containing an **HMAC-SHA256** of the raw request body, signed with a per-clinic `webhook_secret` generated at credential vault setup and displayed once (Stripe-style). The receiving EHR system validates the signature before processing: `expected = hmac.new(webhook_secret, request_body, sha256).hexdigest(); assert header == f"sha256={expected}"`. If the signature is absent or invalid, the EHR must reject the delivery. PriorFlow's webhook registration flow includes a one-time signature verification step: during `POST /api/v1/webhooks/register`, PriorFlow sends a challenge event containing a `verification_token` to the provided URL and requires the EHR to echo it back — confirming the URL is owned by the registering party before enabling live event delivery. Webhook secrets are rotatable via `POST /api/v1/webhooks/rotate-secret` with a 24-hour overlap window (both old and new secrets accepted) to allow zero-downtime rotation. The full webhook payload contains only `workflow_id`, `clinic_id`, `status` transitions, and a `tracking_url` — **no raw PHI** (patient name/DOB/diagnosis codes are excluded from the webhook body and require an authenticated API call to the tracking URL to retrieve, gating PHI access behind the clinic's API key).
+
 - **Risk:** Third-party vendor HIPAA BAA coverage — PriorFlow routes data through Convex, Laminar, Supermemory, Agentmail, Redis, and Daytona. Without a Business Associate Agreement (BAA) from each vendor that touches PHI, using them in a HIPAA-covered context is a compliance violation.
   **Mitigation:** PriorFlow's vendor PHI architecture is designed so that **only BAA-capable vendors ever touch raw PHI**, and all other vendors receive either zero PHI or PHI-redacted data only:
   
@@ -641,6 +744,15 @@ PriorFlow's most durable moat is not the vision-language agent itself — it is 
 4. **More Adoption → More Workflow Data:** Each new clinic running PriorFlow generates more outcome-labeled data across more payers, drug categories, and procedure types.
 5. **More Data → Better Models:** The cycle compounds.
 
+### Fine-Tuning Compute Infrastructure
+Fine-tuning Llama 3.1 70B with LoRA on PriorFlow's outcome-labeled dataset is non-trivial compute: a 70B parameter model requires at minimum 4× A100 80GB GPUs (or equivalent) for QLoRA fine-tuning. Provisioning and managing this infrastructure in-house is premature at the 500-workflow threshold. PriorFlow's fine-tuning infrastructure roadmap uses managed services to eliminate infra overhead:
+
+**Phase 1 (500–2,000 labeled workflows, months 4–8):** Fine-tuning runs via **Together AI's fine-tuning API** — which supports Llama 3.1 70B LoRA fine-tuning with a simple dataset upload + training job API, billed per-GPU-hour (~$1.80/GPU-hr on A100). A single LoRA fine-tuning run on 500 labeled examples completes in ~2–4 hours on 4× A100s (~$15–30 per training run). This is negligible cost relative to the value of even a 1-percentage-point first-pass approval rate improvement at scale. Together AI's HIPAA Business Associate Agreement path is to be confirmed; if unavailable, **Modal.com** (with configurable GPU instances and HIPAA-capable deployment) is the fallback.
+
+**Phase 2 (2,000–5,000 workflows per payer, months 8–16):** As labeled data volume grows per payer, fine-tuning shifts to **Fireworks AI's fine-tuning service**, which additionally offers efficient inference serving of fine-tuned Llama models — eliminating the need to self-host the adapter weights for inference. The adapter serves as a hot-swappable component: the FastAPI orchestrator routes clinical justification generation to the fine-tuned Fireworks endpoint for known-payer-high-volume cases and falls back to vanilla Claude for novel cases.
+
+**Phase 3 (5,000+ workflows, month 16+):** At scale, the fine-tuned adapter runs on dedicated GPU inference instances (AWS `p4d.24xlarge` or equivalent) within PriorFlow's VPC, eliminating third-party inference costs and keeping fine-tuned model weights inside the compliance boundary — a prerequisite for some enterprise health system contracts that prohibit sending clinical reasoning to external APIs.
+
 ### Training Data Consent & Data Use Agreement
 The data flywheel depends on retaining outcome-labeled workflow data for fine-tuning. Even with de-identification, using clinic PA workflows for model training raises consent and contractual obligations that must be addressed before collecting production data:
 
@@ -653,6 +765,15 @@ The data flywheel depends on retaining outcome-labeled workflow data for fine-tu
 **De-identification Standard:** Before any workflow outcome enters the training corpus, it passes through a HIPAA Safe Harbor de-identification pipeline: all 18 HIPAA identifiers are removed, and the remaining structured data (`procedure_code, payer, criterion_satisfaction_vector, outcome`) is verified to not permit re-identification. The de-identified dataset is stored in a separate S3 bucket with no PHI contact, distinct from the operational PHI data stores.
 
 **Business Reality:** Clinics that opt into the flywheel receive a **loyalty pricing benefit** — their per-PA fee drops by $0.50/PA after contributing 1,000 labeled outcomes. This aligns the business incentive with the data flywheel participation, creating a natural recruitment mechanism without coercion.
+
+### Fine-Tuned Model vs. Vanilla Claude: Validation Methodology
+The data flywheel argument depends on the fine-tuned Llama 3.1 70B adapter actually outperforming vanilla Claude on payer-specific justification generation at 500+ labeled workflows. This is not guaranteed — Claude's strong general instruction-following may outperform a relatively small LoRA adapter on unseen payer-procedure combinations. PriorFlow uses a rigorous **A/B evaluation framework** to make the switch decision:
+
+**Evaluation dataset:** A held-out test set of 50 labeled workflows per payer (kept entirely out of fine-tuning) with known ground-truth outcomes. For each test workflow, both vanilla Claude and the fine-tuned adapter generate a justification. Each justification is scored on three metrics: (1) criterion coverage rate (% of HPSE graph nodes explicitly addressed), (2) evidence specificity (does the justification cite the patient's actual lab values vs. generic clinical language), and (3) retrospective approval prediction (a secondary Claude classifier prompted to predict approval/denial given the justification, calibrated against the held-out ground-truth outcomes).
+
+**Switch threshold:** The fine-tuned adapter replaces vanilla Claude for a given payer only when it achieves **at least +3 percentage points** on the retrospective approval prediction metric over vanilla Claude on the held-out test set, with statistical significance (p < 0.05, paired t-test). A +3pp improvement is the minimum economically meaningful threshold: at 1,000 PAs/month per payer, +3pp = 30 additional approvals/month, translating to ~$33,000/month in value delivered at $1,100/PA (average drug cost for biologics like Keytruda).
+
+**Hybrid routing:** Before the fine-tuned model fully replaces Claude, a **shadow mode** runs both models on live workflows (fine-tuned model output not used, only logged) for 2 weeks to validate the held-out test set performance generalizes to production distribution. Only after shadow mode confirms the improvement does the router switch to the fine-tuned adapter for that payer.
 
 ### Moat Timeline: When Does the Flywheel Become Defensible?
 Based on analogous fine-tuning benchmarks in medical NLP (e.g., BioMistral, Med-PaLM), we project the following data-to-moat timeline:
