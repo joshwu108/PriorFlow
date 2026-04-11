@@ -1,0 +1,214 @@
+"""
+Unit tests for orchestrator internal helper functions.
+
+Coverage:
+  • _is_live_execution logic per agent type
+  • _artifact_path_for mapping
+  • _artifact_written_after_start timestamp comparison
+  • _log_step appends to run state
+  • _lookup_patient_name from chart file
+  • _read_pa_required from eligibility output
+  • _write_fixture_output copies fixtures
+"""
+
+import json
+import pytest
+from datetime import datetime, UTC
+from pathlib import Path
+
+from server.services import orchestrator
+from shared.models import AgentType, Portal
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _is_live_execution
+# ────────────────────────────────────────────────────────��─────────────────────
+
+
+class TestIsLiveExecution:
+    def test_eligibility_always_live(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "ENABLE_AGENT_EXECUTION", False)
+        assert orchestrator._is_live_execution(AgentType.ELIGIBILITY) is True
+
+    def test_pa_filler_respects_flag_off(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "ENABLE_AGENT_EXECUTION", False)
+        assert orchestrator._is_live_execution(AgentType.PA_FORM_FILLER) is False
+
+    def test_pa_filler_respects_flag_on(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "ENABLE_AGENT_EXECUTION", True)
+        assert orchestrator._is_live_execution(AgentType.PA_FORM_FILLER) is True
+
+    def test_status_monitor_respects_flag_off(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "ENABLE_AGENT_EXECUTION", False)
+        assert orchestrator._is_live_execution(AgentType.STATUS_MONITOR) is False
+
+    def test_status_monitor_respects_flag_on(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "ENABLE_AGENT_EXECUTION", True)
+        assert orchestrator._is_live_execution(AgentType.STATUS_MONITOR) is True
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _artifact_path_for
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestArtifactPathFor:
+    def test_eligibility_path(self):
+        path = orchestrator._artifact_path_for(AgentType.ELIGIBILITY, "MRN-001")
+        assert path is not None
+        assert "eligibility_MRN-001.json" in str(path)
+
+    def test_pa_filler_path(self):
+        path = orchestrator._artifact_path_for(AgentType.PA_FORM_FILLER, "MRN-001")
+        assert path is not None
+        assert "pa_submission_MRN-001.json" in str(path)
+
+    def test_status_monitor_path(self):
+        path = orchestrator._artifact_path_for(AgentType.STATUS_MONITOR, "MRN-001")
+        assert path is not None
+        assert "status_MRN-001.json" in str(path)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _artifact_written_after_start
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestArtifactWrittenAfterStart:
+    def test_returns_true_when_artifact_is_newer(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        # Create artifact file
+        artifact = tmp_path / "eligibility_MRN-001.json"
+        artifact.write_text("{}")
+
+        run_state = {
+            "agent_type": "eligibility",
+            "mrn": "MRN-001",
+            "started_at": datetime(2020, 1, 1, tzinfo=UTC).isoformat(),
+        }
+        assert orchestrator._artifact_written_after_start(run_state) is True
+
+    def test_returns_false_when_no_artifact(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        run_state = {
+            "agent_type": "eligibility",
+            "mrn": "MRN-MISSING",
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+        assert orchestrator._artifact_written_after_start(run_state) is False
+
+    def test_returns_false_on_invalid_state(self):
+        assert orchestrator._artifact_written_after_start({}) is False
+        assert orchestrator._artifact_written_after_start({"agent_type": "bad"}) is False
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _log_step
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestLogStep:
+    def test_appends_message(self):
+        run_id = "test-log-001"
+        orchestrator._run_states[run_id] = {"logs": []}
+        orchestrator._log_step(run_id, "Test message")
+        assert len(orchestrator._run_states[run_id]["logs"]) == 1
+        assert "Test message" in orchestrator._run_states[run_id]["logs"][0]
+        # Cleanup
+        del orchestrator._run_states[run_id]
+
+    def test_includes_timestamp(self):
+        run_id = "test-log-002"
+        orchestrator._run_states[run_id] = {"logs": []}
+        orchestrator._log_step(run_id, "Msg")
+        log_entry = orchestrator._run_states[run_id]["logs"][0]
+        # Should have format [HH:MM:SS] Msg
+        assert log_entry.startswith("[")
+        assert "]" in log_entry
+        del orchestrator._run_states[run_id]
+
+    def test_noop_for_unknown_run(self):
+        # Should not raise
+        orchestrator._log_step("nonexistent-run", "Should not crash")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _lookup_patient_name
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestLookupPatientName:
+    def test_returns_name_from_chart(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "CHARTS_DIR", tmp_path)
+        chart = {"patient": {"first_name": "Jane", "last_name": "Doe"}}
+        (tmp_path / "MRN-001.json").write_text(json.dumps(chart))
+        assert orchestrator._lookup_patient_name("MRN-001") == "Jane Doe"
+
+    def test_returns_mrn_when_no_chart(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "CHARTS_DIR", tmp_path)
+        assert orchestrator._lookup_patient_name("MRN-MISSING") == "MRN-MISSING"
+
+    def test_returns_mrn_on_malformed_chart(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "CHARTS_DIR", tmp_path)
+        (tmp_path / "MRN-BAD.json").write_text("not json")
+        assert orchestrator._lookup_patient_name("MRN-BAD") == "MRN-BAD"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _read_pa_required
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestReadPARequired:
+    def test_returns_true_from_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        (tmp_path / "eligibility_MRN-001.json").write_text(
+            json.dumps({"pa_required": True})
+        )
+        assert orchestrator._read_pa_required("MRN-001") is True
+
+    def test_returns_false_from_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        (tmp_path / "eligibility_MRN-002.json").write_text(
+            json.dumps({"pa_required": False})
+        )
+        assert orchestrator._read_pa_required("MRN-002") is False
+
+    def test_defaults_true_when_no_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        assert orchestrator._read_pa_required("MRN-MISSING") is True
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# _write_fixture_output
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class TestWriteFixtureOutput:
+    @pytest.mark.asyncio
+    async def test_copies_eligibility_fixture(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        fixtures_dir = tmp_path / "fixtures"
+        fixtures_dir.mkdir()
+        monkeypatch.setattr(orchestrator, "FIXTURES_DIR", fixtures_dir)
+
+        fixture_data = {"mrn": "TEMPLATE", "payer": "Aetna", "coverage_active": True}
+        (fixtures_dir / "eligibility_sample.json").write_text(json.dumps(fixture_data))
+
+        await orchestrator._write_fixture_output("MRN-TEST", "eligibility")
+
+        output = tmp_path / "eligibility_MRN-TEST.json"
+        assert output.exists()
+        data = json.loads(output.read_text())
+        assert data["mrn"] == "MRN-TEST"  # MRN replaced
+        assert data["payer"] == "Aetna"
+
+    @pytest.mark.asyncio
+    async def test_noop_when_fixture_missing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+        monkeypatch.setattr(orchestrator, "FIXTURES_DIR", tmp_path / "empty")
+        (tmp_path / "empty").mkdir()
+
+        # Should not raise
+        await orchestrator._write_fixture_output("MRN-TEST", "eligibility")
+        assert not (tmp_path / "eligibility_MRN-TEST.json").exists()
