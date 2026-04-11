@@ -46,6 +46,10 @@ class Settings:
     # Frontend URL (for CORS in production)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "")
 
+    # API authentication — when set, all non-health endpoints require this key
+    # in the X-API-Key header. Leave empty to disable auth (local dev).
+    PRIORFLOW_API_KEY: str = os.getenv("PRIORFLOW_API_KEY", "")
+
     # LLM
     ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
 

@@ -5,9 +5,10 @@ FastAPI application that dispatches Browser Use agents and serves data to the fr
 Owned by Dev 1 (Infrastructure Architect).
 """
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from server.auth import require_api_key
 from server.config import settings
 from server.observability import initialize_laminar, shutdown_laminar
 from server.services.convex_client import convex_client
@@ -39,12 +40,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(patients.router, prefix="/api/patients", tags=["patients"])
-app.include_router(intake.router, prefix="/api/intake", tags=["intake"])
-app.include_router(eligibility.router, prefix="/api/eligibility", tags=["eligibility"])
-app.include_router(pa_requests.router, prefix="/api/pa", tags=["pa_requests"])
-app.include_router(agents.router, prefix="/api/agents", tags=["agents"])
-app.include_router(memory.router, prefix="/api/memory", tags=["memory"])
+_auth = [Depends(require_api_key)]
+
+app.include_router(patients.router, prefix="/api/patients", tags=["patients"], dependencies=_auth)
+app.include_router(intake.router, prefix="/api/intake", tags=["intake"], dependencies=_auth)
+app.include_router(eligibility.router, prefix="/api/eligibility", tags=["eligibility"], dependencies=_auth)
+app.include_router(pa_requests.router, prefix="/api/pa", tags=["pa_requests"], dependencies=_auth)
+app.include_router(agents.router, prefix="/api/agents", tags=["agents"], dependencies=_auth)
+app.include_router(memory.router, prefix="/api/memory", tags=["memory"], dependencies=_auth)
 
 
 @app.get("/api/health")
