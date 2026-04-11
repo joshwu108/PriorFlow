@@ -78,3 +78,27 @@ export const updateStatus = mutation({
     return { ...existing, status: args.status, updatedAt: args.updatedAt };
   },
 });
+
+export const updateStatusByMrnPortal = mutation({
+  args: {
+    mrn: v.string(),
+    portal: v.string(),
+    status: v.string(),
+    updatedAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("paRequests")
+      .withIndex("by_mrn_portal", (q) =>
+        q.eq("mrn", args.mrn).eq("portal", args.portal)
+      )
+      .first();
+
+    if (!existing) {
+      throw new Error("PA request not found");
+    }
+
+    await ctx.db.patch(existing._id, { status: args.status, updatedAt: args.updatedAt });
+    return { ...existing, status: args.status, updatedAt: args.updatedAt };
+  },
+});

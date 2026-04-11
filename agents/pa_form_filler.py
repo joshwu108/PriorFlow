@@ -14,10 +14,9 @@ Owned by Dev 3.
 import json
 import logging
 from pathlib import Path
-from datetime import datetime, timezone
 from typing import Any
 
-from agents.base import load_chart, save_output, get_sensitive_data, get_env_value
+from agents.base import load_chart, get_sensitive_data, get_env_value
 from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
 from shared.constants import (
@@ -321,104 +320,10 @@ async def fill_covermymeds_pa(mrn: str):
 
 
 async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
-    """Generate justification and save PARequest after cloud task completes."""
-    from tools.chart_loader import load_chart as load_chart_pydantic
-    from tools.justification_gen import generate_justification as gen_justification
-    from shared.models import PARequest, PAStatusEnum, Portal
-    from tools.db_client import save_pa_request
+    """Delegate PA submission finalization to the dedicated service layer."""
+    from server.services.pa_finalization import finalize_pa_submission
 
-    med_name = chart.get("medication", {}).get("name", "Unknown")
-    med_dose = chart.get("medication", {}).get("dose", "")
-    now = datetime.now(timezone.utc)
-    medication = f"{med_name} {med_dose}".strip()
-
-    narrative = "Clinical justification unavailable due to post-processing error."
-    try:
-        chart_pydantic = load_chart_pydantic(mrn)
-        narrative = gen_justification(chart_pydantic)
-    except Exception:
-        logger.warning(
-            "PA post-processing step failed for %s during %s",
-            mrn,
-            "generate_justification",
-            extra={"mrn": mrn, "step": "generate_justification"},
-            exc_info=True,
-        )
-
-    fields_filled = [
-        "patient_first_name", "patient_last_name", "patient_dob", "patient_gender",
-        "insurance_member_id", "medication_quantity", "medication_dosage_form",
-        "medication_daw", "days_supply", "diagnosis_icd10", "provider_npi",
-        "provider_first_name", "provider_last_name", "provider_phone", "provider_fax",
-        "urgent_review",
-    ]
-    gaps_detected = [
-        "GAP: patient_address — using placeholder",
-        "GAP: provider_address — using placeholder",
-    ]
-
-    pa_request = PARequest(
-        mrn=mrn,
-        portal=Portal.COVERMYMEDS,
-        medication_or_procedure=medication,
-        status=PAStatusEnum.SUBMITTED,
-        fields_filled=fields_filled,
-        gaps_detected=gaps_detected,
-        justification_summary=narrative,
-        created_at=now,
-        updated_at=now,
-    )
-
-    try:
-        await save_pa_request(pa_request)
-    except Exception:
-        logger.warning(
-            "PA post-processing step failed for %s during %s",
-            mrn,
-            "save_pa_request",
-            extra={"mrn": mrn, "step": "save_pa_request"},
-            exc_info=True,
-        )
-        save_output(
-            f"pa_submission_{mrn}.json",
-            pa_request.model_dump(mode="json"),
-        )
-
-    # Store outcome in Supermemory for future learning
-    from tools.memory_client import store_pa_outcome
-    try:
-        store_pa_outcome(
-            mrn=mrn,
-            payer=chart.get("insurance", {}).get("payer", ""),
-            medication=medication,
-            status=PAStatusEnum.SUBMITTED.value,
-            justification=narrative,
-        )
-    except Exception:
-        logger.warning(
-            "PA post-processing step failed for %s during %s",
-            mrn,
-            "store_pa_outcome",
-            extra={"mrn": mrn, "step": "store_pa_outcome"},
-            exc_info=True,
-        )
-
-    submission = {
-        "mrn": mrn,
-        "status": "submitted",
-        "fields_filled": len(fields_filled),
-        "gaps_detected": len(gaps_detected),
-        "justification_preview": narrative[:200] + "..." if len(narrative) > 200 else narrative,
-        "cloud_task_output": getattr(cloud_result, "output", str(cloud_result)),
-    }
-
-    print(f"\n📄 PA submission recorded for {mrn}:")
-    print(f"   Status: submitted")
-    print(f"   Fields filled: {len(fields_filled)}")
-    print(f"   Gaps detected: {len(gaps_detected)}")
-    print(f"   Saved to output/pa_submission_{mrn}.json")
-
-    return submission
+    return await finalize_pa_submission(mrn, chart, cloud_result, logger=logger)
 
 
 async def fill_covermymeds_from_key(

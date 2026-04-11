@@ -1,5 +1,16 @@
 // TypeScript types mirroring backend models
 
+export const BACKEND_PA_STATUS_VALUES = [
+  'pending',
+  'submitted',
+  'approved',
+  'denied',
+  'more_info_needed',
+  'cancelled',
+] as const;
+
+export type BackendPAStatus = (typeof BACKEND_PA_STATUS_VALUES)[number];
+
 export type PAStatus = 
   | 'pending' 
   | 'checking_eligibility' 

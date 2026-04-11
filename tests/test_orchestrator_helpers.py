@@ -240,6 +240,52 @@ class TestWriteFixtureOutput:
 
 
 @pytest.mark.asyncio
+async def test_persist_output_file_normalizes_pa_submission_without_timestamp_drift(
+    tmp_path, monkeypatch
+):
+    import tools.db_client as db_client
+
+    original = {
+        "mrn": "MRN-00421",
+        "portal": "covermymeds",
+        "medication_or_procedure": "Humira 40mg",
+        "status": "submitted",
+        "fields_filled": ["patient_first_name"],
+        "gaps_detected": ["GAP: patient_address — using placeholder"],
+        "justification_summary": "Clinical justification",
+        "created_at": "2026-03-01T01:02:03+00:00",
+        "updated_at": "2026-03-01T01:04:05+00:00",
+    }
+    (tmp_path / "pa_submission_MRN-00421.json").write_text(json.dumps(original))
+
+    captured: dict[str, object] = {}
+
+    async def fake_save_pa_request(request):
+        captured["request"] = request
+        return True
+
+    async def fake_send_alert(mrn: str, data: dict):
+        captured["alert_mrn"] = mrn
+        captured["alert_data"] = data
+
+    monkeypatch.setattr(db_client, "save_pa_request", fake_save_pa_request)
+    monkeypatch.setattr(orchestrator, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(orchestrator, "_send_pa_submission_alert", fake_send_alert)
+    orchestrator._pa_results.clear()
+
+    await orchestrator._persist_output_file("MRN-00421", "pa_submission")
+
+    request = captured["request"]
+    assert request.created_at.isoformat() == "2026-03-01T01:02:03+00:00"
+    assert request.updated_at.isoformat() == "2026-03-01T01:04:05+00:00"
+    assert request.status.value == "submitted"
+    assert orchestrator._pa_results["MRN-00421"]["created_at"] == "2026-03-01T01:02:03Z"
+    assert orchestrator._pa_results["MRN-00421"]["updated_at"] == "2026-03-01T01:04:05Z"
+    assert captured["alert_mrn"] == "MRN-00421"
+    assert captured["alert_data"]["status"] == "submitted"
+
+
+@pytest.mark.asyncio
 async def test_get_run_status_logs_convex_query_failure(monkeypatch, caplog):
     class FakeConvexClient:
         enabled = True

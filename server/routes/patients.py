@@ -29,6 +29,14 @@ def _load_chart_file(mrn: str) -> dict:
         return json.load(f)
 
 
+def _load_all_chart_files() -> list[dict]:
+    patients: list[dict] = []
+    for chart_file in sorted(DATA_DIR.glob("MRN-*.json")):
+        with open(chart_file) as f:
+            patients.append(json.load(f))
+    return patients
+
+
 def _chart_to_convex_args(chart: PatientChart) -> dict:
     args = {
         "mrn": chart.patient.mrn,
@@ -88,20 +96,13 @@ def _chart_to_convex_args(chart: PatientChart) -> dict:
 
 @router.get("")
 async def list_patients() -> list[dict]:
-    """List all patients from Convex, falling back to fixture files only in local mode."""
+    """List all patients from Convex, falling back to local chart files on read failures."""
     if convex_client.enabled:
         try:
             return await convex_client.query("patients:list")
         except Exception:
             logger.warning("Convex query failed for patients:list", exc_info=True)
-            # In deployed/live mode, avoid mixing in local fixture patients.
-            return []
-
-    patients: list[dict] = []
-    for chart_file in sorted(DATA_DIR.glob("MRN-*.json")):
-        with open(chart_file) as f:
-            patients.append(json.load(f))
-    return patients
+    return _load_all_chart_files()
 
 
 @router.get("/{mrn}")
@@ -117,7 +118,7 @@ async def get_patient(mrn: str) -> dict:
             raise
         except Exception:
             logger.warning("Convex query failed for patients:getByMrn", exc_info=True)
-            raise HTTPException(status_code=502, detail="Patient lookup failed")
+            return _load_chart_file(mrn)
     return _load_chart_file(mrn)
 
 

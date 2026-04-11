@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 import tools.db_client as db_client
-from shared.models import EligibilityResult, PARequest, PAStatusEnum, Portal
+from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal
 
 
 @pytest.mark.asyncio
@@ -48,6 +48,7 @@ async def test_save_eligibility_result_omits_none_optionals(monkeypatch):
     assert "outOfPocketMax" not in args
     assert "paRequiredReason" not in args
     assert "rawResponse" not in args
+    assert isinstance(args["checkedAt"], int)
 
 
 @pytest.mark.asyncio
@@ -87,6 +88,8 @@ async def test_save_pa_request_omits_none_optionals(monkeypatch):
     assert "justificationSummary" not in args
     assert "submissionId" not in args
     assert "gifPath" not in args
+    assert isinstance(args["createdAt"], int)
+    assert isinstance(args["updatedAt"], int)
 
 
 @pytest.mark.asyncio
@@ -120,3 +123,39 @@ async def test_save_pa_request_falls_back_to_create_when_upsert_missing(monkeypa
     await db_client.save_pa_request(request)
 
     assert calls == ["paRequests:upsertByMrnPortal", "paRequests:create"]
+
+
+@pytest.mark.asyncio
+async def test_save_status_update_uses_mrn_portal_convex_contract(monkeypatch, tmp_path):
+    monkeypatch.setattr(db_client.convex_client, "base_url", "https://convex.example")
+    monkeypatch.setattr(db_client.convex_client, "deploy_key", "dev:test")
+    monkeypatch.setattr(db_client, "OUTPUT_DIR", tmp_path)
+
+    captured: dict[str, object] = {}
+
+    async def fake_mutation(function_name: str, args: dict):
+        captured["function_name"] = function_name
+        captured["args"] = args
+        return "doc_1"
+
+    monkeypatch.setattr(db_client.convex_client, "mutation", fake_mutation)
+
+    update = PAStatusUpdate(
+        request_id="pa-MRN-00421",
+        mrn="MRN-00421",
+        portal=Portal.COVERMYMEDS,
+        status=PAStatusEnum.APPROVED,
+        checked_at=datetime.now(UTC),
+    )
+
+    await db_client.save_status_update(update)
+
+    assert captured["function_name"] == "paRequests:updateStatusByMrnPortal"
+    args = captured["args"]
+    assert isinstance(args, dict)
+    assert args["mrn"] == "MRN-00421"
+    assert args["portal"] == "covermymeds"
+    assert args["status"] == "approved"
+    assert isinstance(args["updatedAt"], int)
+    assert "notes" not in args
+    assert "denialReason" not in args
