@@ -450,7 +450,7 @@ Select "Email" method, confirm and send.
         print(f"✅ Key flow completed")
 
         # Post-process
-        chart = load_chart(mrn) if mrn != "UNKNOWN" else {}
+        chart = _load_chart_for_key_flow(mrn)
         if chart:
             submission = await _post_process(mrn, chart, result)
             return submission
