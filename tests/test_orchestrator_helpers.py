@@ -300,3 +300,31 @@ async def test_get_run_status_logs_convex_query_failure(monkeypatch, caplog):
 
     assert status is None
     assert "Failed to query Convex run status for run-missing" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_dispatch_full_flow_returns_actual_pa_required(monkeypatch):
+    async def fake_dispatch_eligibility(_mrn: str):
+        return "elig-run"
+
+    async def fake_dispatch_pa_submission(_mrn: str):
+        return "pa-run"
+
+    async def fake_wait_for_run(run_id: str):
+        if run_id == "elig-run":
+            return ({"success": True}, None)
+        return ({"success": True}, None)
+
+    async def fake_dispatch_status_check(_mrn: str):
+        raise AssertionError("status check should not run when pa_required is false")
+
+    monkeypatch.setattr(orchestrator, "dispatch_eligibility", fake_dispatch_eligibility)
+    monkeypatch.setattr(orchestrator, "dispatch_pa_submission", fake_dispatch_pa_submission)
+    monkeypatch.setattr(orchestrator, "wait_for_run", fake_wait_for_run)
+    monkeypatch.setattr(orchestrator, "_read_pa_required", lambda _mrn: False)
+    monkeypatch.setattr(orchestrator, "dispatch_status_check", fake_dispatch_status_check)
+
+    payload = await orchestrator.dispatch_full_flow("MRN-00421")
+
+    assert payload["pa_required"] is False
+    assert payload["status_run_id"] is None

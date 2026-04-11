@@ -81,6 +81,25 @@ export default defineSchema({
     justificationSummary: v.optional(v.string()),
     submissionId: v.optional(v.string()),
     gifPath: v.optional(v.string()),
+    policyRulesRef: v.optional(v.string()),
+    confidenceScore: v.optional(v.number()),
+    requiresHumanReview: v.optional(v.boolean()),
+    reviewFields: v.optional(
+      v.array(
+        v.object({
+          fieldName: v.string(),
+          sourceKey: v.string(),
+          value: v.string(),
+          llmCertainty: v.number(),
+          semanticSimilarity: v.number(),
+          historicalAccuracy: v.number(),
+          confidence: v.number(),
+          hitlRequired: v.boolean(),
+        })
+      )
+    ),
+    denialReason: v.optional(v.string()),
+    notes: v.optional(v.string()),
     createdAt: v.number(), // Unix timestamp ms
     updatedAt: v.number(), // Unix timestamp ms
   })

@@ -274,10 +274,16 @@ MRN_00421_CHART = {
     },
 }
 
+PRESCRIBER_EMAIL = "prescriber@example.com"
+
 
 class TestPAFillerBuildTaskPrompt:
     def setup_method(self):
-        self.prompt = pa_filler._build_task_prompt("MRN-00421", MRN_00421_CHART)
+        self.prompt = pa_filler._build_task_prompt(
+            "MRN-00421",
+            MRN_00421_CHART,
+            prescriber_email=PRESCRIBER_EMAIL,
+        )
 
     def test_returns_nonempty_string(self):
         assert isinstance(self.prompt, str) and len(self.prompt) > 100
@@ -324,6 +330,12 @@ class TestPAFillerBuildTaskPrompt:
     def test_provider_last_name_parsed(self):
         assert "Smith" in self.prompt
 
+    def test_contains_prescriber_email(self):
+        assert PRESCRIBER_EMAIL in self.prompt
+
+    def test_does_not_contain_committed_personal_email(self):
+        assert "abhi.pasam@gmail.com" not in self.prompt
+
     def test_with_extracted_overrides_chart_fields(self):
         extracted = {
             "patient": {"first_name": "Alexandra", "last_name": "Morgan"},
@@ -332,7 +344,12 @@ class TestPAFillerBuildTaskPrompt:
             "medication": {},
             "provider": {},
         }
-        prompt = pa_filler._build_task_prompt("MRN-00421", MRN_00421_CHART, extracted=extracted)
+        prompt = pa_filler._build_task_prompt(
+            "MRN-00421",
+            MRN_00421_CHART,
+            prescriber_email=PRESCRIBER_EMAIL,
+            extracted=extracted,
+        )
         assert "Alexandra" in prompt
         assert "999999" in prompt
 
@@ -345,12 +362,22 @@ class TestPAFillerBuildTaskPrompt:
             "provider": {},
             "missing_fields": ["patient.address", "provider.fax"],
         }
-        prompt = pa_filler._build_task_prompt("MRN-00421", MRN_00421_CHART, extracted=extracted)
+        prompt = pa_filler._build_task_prompt(
+            "MRN-00421",
+            MRN_00421_CHART,
+            prescriber_email=PRESCRIBER_EMAIL,
+            extracted=extracted,
+        )
         assert "patient.address" in prompt
         assert "provider.fax" in prompt
 
     def test_no_extracted_says_none_for_missing(self):
-        prompt = pa_filler._build_task_prompt("MRN-00421", MRN_00421_CHART, extracted=None)
+        prompt = pa_filler._build_task_prompt(
+            "MRN-00421",
+            MRN_00421_CHART,
+            prescriber_email=PRESCRIBER_EMAIL,
+            extracted=None,
+        )
         assert "none" in prompt.lower()
 
     def test_policy_fixture_wired_into_prompt_for_aetna_humira(self):

@@ -13,7 +13,13 @@ import json
 import pytest
 from pathlib import Path
 
-from agents.base import load_chart, save_output, get_browser_config, get_sensitive_data
+from agents.base import (
+    load_chart,
+    save_output,
+    get_browser_config,
+    get_sensitive_data,
+    get_prescriber_email,
+)
 
 
 class TestLoadChart:
@@ -95,8 +101,27 @@ class TestGetSensitiveData:
         assert data["cmm_password"] == "test_pass"
 
     def test_defaults_to_empty_string(self, monkeypatch):
+        import agents.base as base_mod
+
         monkeypatch.delenv("CMM_USERNAME", raising=False)
         monkeypatch.delenv("CMM_PASSWORD", raising=False)
+        monkeypatch.setattr(base_mod, "load_project_env", lambda: None)
+        monkeypatch.setattr(base_mod, "dotenv_values", lambda _path: {})
         data = get_sensitive_data()
         assert data["cmm_username"] == ""
         assert data["cmm_password"] == ""
+
+
+class TestGetPrescriberEmail:
+    def test_reads_from_env(self, monkeypatch):
+        monkeypatch.setenv("PRESCRIBER_EMAIL", "prescriber@example.com")
+        assert get_prescriber_email() == "prescriber@example.com"
+
+    def test_defaults_to_empty_string(self, monkeypatch):
+        import agents.base as base_mod
+
+        monkeypatch.delenv("PRESCRIBER_EMAIL", raising=False)
+        monkeypatch.setattr(base_mod, "load_project_env", lambda: None)
+        monkeypatch.setattr(base_mod, "ENV_PATH", Path("/tmp/nonexistent.env"))
+        monkeypatch.setattr(base_mod, "ENV_LOCAL_PATH", Path("/tmp/nonexistent.env.local"))
+        assert get_prescriber_email() == ""

@@ -49,6 +49,17 @@ export interface EligibilityResult {
   insuranceProvider: string;
 }
 
+export interface ReviewField {
+  fieldName: string;
+  sourceKey: string;
+  value: string;
+  llmCertainty: number;
+  semanticSimilarity: number;
+  historicalAccuracy: number;
+  confidence: number;
+  hitlRequired: boolean;
+}
+
 export interface PARequest {
   id: string;
   patientId: string;
@@ -61,6 +72,11 @@ export interface PARequest {
   agentRunId?: string;
   denialReason?: string;
   approvalCode?: string;
+  policyRulesRef?: string;
+  confidenceScore?: number;
+  requiresHumanReview?: boolean;
+  reviewFields?: ReviewField[];
+  notes?: string;
 }
 
 export interface AgentRun {

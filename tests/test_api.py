@@ -51,6 +51,40 @@ def test_get_patient_fixture():
     assert data.get("mrn") == "MRN-00421" or data.get("patient", {}).get("mrn") == "MRN-00421"
 
 
+def test_memory_insights_route_uses_local_fallback(monkeypatch, tmp_path):
+    import tools.memory_client as memory_client
+
+    monkeypatch.setattr(memory_client, "MEMORY_DIR", tmp_path)
+    monkeypatch.delenv("SUPERMEMORY_API_KEY", raising=False)
+    memory_client._cache.clear()
+
+    policy_ref = memory_client.store_policy_rules(
+        payer="Aetna",
+        medication="Humira",
+        policy_payload={
+            "policy_version_hash": "route123hash",
+            "criteria": [{"criterion_id": "criterion_1", "criterion": "Humira requires prior auth."}],
+        },
+    )
+    memory_client.store_pa_outcome(
+        mrn="MRN-00421",
+        payer="Aetna",
+        medication="Humira 40mg",
+        status="submitted",
+        justification="Clinical justification",
+        policy_rules_ref=policy_ref,
+        confidence_score=0.81,
+        review_fields=[],
+    )
+
+    resp = client.get("/api/memory/insights/MRN-00421?payer=Aetna&medication=Humira")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["success"] is True
+    assert payload["data"]["source"] == "local"
+    assert payload["data"]["policy_rules_ref"] == policy_ref
+
+
 def test_list_patients_falls_back_to_local_when_convex_enabled_and_query_fails(monkeypatch):
     import server.routes.patients as patients
 

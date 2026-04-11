@@ -13,7 +13,7 @@ from datetime import datetime, UTC
 
 from agents.base import get_sensitive_data, get_env_value
 from agents.browser_use_client import AsyncBrowserUse
-from server.observability import initialize_laminar
+from server.observability import initialize_laminar, set_redacted_previews, set_trace_metadata
 from shared.constants import (
     COVERMYMEDS_URL,
     DEFAULT_MAX_STEPS_STATUS_MONITOR,
@@ -39,6 +39,17 @@ except Exception:  # noqa: BLE001
         return _decorator
 
 logger = logging.getLogger(__name__)
+
+
+def _trace_demographics(mrn: str, patient_name: str) -> dict[str, str]:
+    first_name, _, last_name = patient_name.partition(" ")
+    return {
+        "name": patient_name,
+        "first_name": first_name,
+        "last_name": last_name,
+        "mrn": mrn,
+    }
+
 
 def _build_task_prompt(mrn: str, patient_name: str) -> str:
     return f"""
@@ -114,14 +125,13 @@ async def _emit_alert_if_needed(
 async def monitor_covermymeds(mrn: str, patient_name: str):
     """Check CoverMyMeds dashboard for PA determination status via SDK."""
     initialize_laminar()
-    if Laminar and Laminar.is_initialized():
-        Laminar.set_trace_metadata(
-            {
-                "component": "agent",
-                "agent_type": "status_monitor",
-                "portal": "covermymeds",
-            }
-        )
+    set_trace_metadata(
+        {
+            "component": "agent",
+            "agent_type": "status_monitor",
+            "portal": "covermymeds",
+        }
+    )
 
     api_key = get_env_value("BROWSER_USE_API_KEY", "").strip()
     if not api_key:
@@ -137,7 +147,9 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
         or get_env_value("BROWSER_USE_LLM")
         or "claude-sonnet-4.6"
     )
+    demographics = _trace_demographics(mrn, patient_name)
     task_prompt = _build_task_prompt(mrn, patient_name)
+    set_redacted_previews(input_text=task_prompt, demographics=demographics)
     client = AsyncBrowserUse(api_key=api_key)
     session_id: str | None = None
 
@@ -188,6 +200,11 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
 
         if not summary:
             raise RuntimeError("Status monitor task completed without output")
+        set_redacted_previews(
+            input_text=task_prompt,
+            output_text=summary,
+            demographics=demographics,
+        )
 
         status_enum = _extract_status(summary)
         update = PAStatusUpdate(

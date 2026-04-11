@@ -1,0 +1,90 @@
+{
+  "id": "policy_rules:aetna:humira:28417efcd179",
+  "type": "policy_rules",
+  "payer": "Aetna",
+  "medication": "Humira",
+  "policy_version_hash": "28417efcd179",
+  "criteria": [
+    {
+      "criterion_id": "criterion_1",
+      "criterion": "Aetna Humira coverage criteria.",
+      "evidence_required": "clinical note",
+      "threshold": null,
+      "documentation_format": "clinical note",
+      "negated": false,
+      "cue_phrases": [],
+      "edge_types": []
+    },
+    {
+      "criterion_id": "criterion_2",
+      "criterion": "Humira is covered only if the patient has a confirmed diagnosis of moderate to severe rheumatoid arthritis.",
+      "evidence_required": "diagnosis note",
+      "threshold": null,
+      "documentation_format": "diagnosis note",
+      "negated": false,
+      "cue_phrases": [
+        "only if"
+      ],
+      "edge_types": [
+        "AND"
+      ]
+    },
+    {
+      "criterion_id": "criterion_3",
+      "criterion": "Documentation of failure or intolerance to methotrexate is required prior to biologic initiation.",
+      "evidence_required": "treatment history",
+      "threshold": null,
+      "documentation_format": "treatment history",
+      "negated": false,
+      "cue_phrases": [
+        "prior to"
+      ],
+      "edge_types": [
+        "SEQUENCE"
+      ]
+    },
+    {
+      "criterion_id": "criterion_4",
+      "criterion": "Coverage requires prior authorization when inflammatory markers and clinical notes demonstrate active disease.",
+      "evidence_required": "clinical note",
+      "threshold": null,
+      "documentation_format": "clinical note",
+      "negated": false,
+      "cue_phrases": [
+        "requires prior authorization when"
+      ],
+      "edge_types": [
+        "AND"
+      ]
+    },
+    {
+      "criterion_id": "criterion_5",
+      "criterion": "Approval is waived if the prescriber documents a contraindication to methotrexate.",
+      "evidence_required": "clinical note",
+      "threshold": null,
+      "documentation_format": "clinical note",
+      "negated": true,
+      "cue_phrases": [
+        "waived if"
+      ],
+      "edge_types": [
+        "EXCLUSION"
+      ]
+    },
+    {
+      "criterion_id": "criterion_6",
+      "criterion": "Lab results should include tuberculosis screening prior to the first dose.",
+      "evidence_required": "lab report",
+      "threshold": null,
+      "documentation_format": "lab report",
+      "negated": false,
+      "cue_phrases": [
+        "prior to"
+      ],
+      "edge_types": [
+        "SEQUENCE"
+      ]
+    }
+  ],
+  "created_at": "2026-04-11T21:26:57.009654+00:00"
+}

@@ -10,6 +10,8 @@ Coverage:
   • Patient names (first, last, full)
   • DOBs in MM/DD/YYYY and ISO-8601 formats
   • Member IDs (pattern: alphanumeric with hyphens)
+  • MRNs / medical record numbers
+  • Email addresses
   • SSN patterns (XXX-XX-XXXX)
   • NPI numbers (10-digit)
   • Phone numbers (XXX-XXX-XXXX, (XXX) XXX-XXXX)
@@ -31,6 +33,7 @@ MARIA_DEMOGRAPHICS = {
     "first_name": "Maria",
     "last_name": "Santos",
     "dob": "1972-05-14",
+    "mrn": "MRN-00421",
     "member_id": "UHC-9928374",
     "group_number": "GRP-44210",
 }
@@ -40,6 +43,7 @@ JANE_DEMOGRAPHICS = {
     "first_name": "Jane",
     "last_name": "Doe",
     "dob": "1985-03-15",
+    "mrn": "MRN-00522",
     "member_id": "W123456789",
     "group_number": "RX1234",
 }
@@ -138,6 +142,30 @@ class TestMemberIDRedaction:
         assert "W123456789" not in result
 
 
+class TestMRNRedaction:
+    def test_mrn_token_redacted(self):
+        text = "Patient MRN-00421 is ready for review."
+        result = phi_redact(text, MARIA_DEMOGRAPHICS)
+        assert "MRN-00421" not in result
+
+    def test_labeled_mrn_redacted_without_demographics(self):
+        text = "MRN: MRN-00421. Coverage active."
+        result = phi_redact(text, {})
+        assert "MRN-00421" not in result
+
+
+class TestEmailRedaction:
+    def test_email_redacted(self):
+        text = "Send email to prescriber@example.com for signature."
+        result = phi_redact(text, MARIA_DEMOGRAPHICS)
+        assert "prescriber@example.com" not in result
+
+    def test_mixed_case_email_redacted(self):
+        text = "Contact PRESCRIBER@EXAMPLE.COM for confirmation."
+        result = phi_redact(text, MARIA_DEMOGRAPHICS)
+        assert "PRESCRIBER@EXAMPLE.COM" not in result
+
+
 # ───────────────────────────────────────────────────────────────���──────────────
 # SSN pattern redaction (regex-based, not demographics-dependent)
 # ────────────────────────────────────────────────���─────────────────────────────
@@ -230,14 +258,17 @@ class TestEdgeCases:
 
     def test_multiple_phi_types_in_one_string(self):
         text = (
-            "Patient Maria Santos (DOB: 1972-05-14, Member: UHC-9928374) "
+            "Patient Maria Santos (MRN: MRN-00421, DOB: 1972-05-14, "
+            "Member: UHC-9928374, Email: prescriber@example.com) "
             "SSN: 111-22-3333, Phone: 555-867-5309"
         )
         result = phi_redact(text, MARIA_DEMOGRAPHICS)
         assert "Maria" not in result
         assert "Santos" not in result
+        assert "MRN-00421" not in result
         assert "1972-05-14" not in result
         assert "UHC-9928374" not in result
+        assert "prescriber@example.com" not in result
         assert "111-22-3333" not in result
         assert "555-867-5309" not in result
 
@@ -246,13 +277,15 @@ class TestEdgeCases:
         input_preview = (
             "Generate clinical justification for Maria Santos "
             "(MRN: MRN-00421, DOB: 05/14/1972, Member ID: UHC-9928374). "
-            "Diagnosis: M06.9 Rheumatoid arthritis."
+            "Notify prescriber@example.com. Diagnosis: M06.9 Rheumatoid arthritis."
         )
         result = phi_redact(input_preview, MARIA_DEMOGRAPHICS)
         assert "Maria" not in result
         assert "Santos" not in result
+        assert "MRN-00421" not in result
         assert "UHC-9928374" not in result
         assert "05/14/1972" not in result
+        assert "prescriber@example.com" not in result
         # Medical content should be preserved
         assert "M06.9" in result
         assert "Rheumatoid arthritis" in result

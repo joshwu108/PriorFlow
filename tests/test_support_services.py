@@ -128,11 +128,11 @@ def test_initialize_laminar_success(monkeypatch):
     assert FakeLaminar.kwargs["project_api_key"] == "lmnr-key"
     assert FakeLaminar.kwargs["base_url"] == "https://laminar.example"
     assert FakeLaminar.kwargs["metadata"]["environment"] == "test"
-    assert FakeLaminar.kwargs["instruments"] == [
+    assert FakeLaminar.kwargs["disabled_instruments"] == {
         instruments.BROWSER_USE,
         instruments.BROWSER_USE_SESSION,
         instruments.PLAYWRIGHT,
-    ]
+    }
 
 
 def test_initialize_laminar_handles_initialize_failure(monkeypatch):

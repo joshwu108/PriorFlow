@@ -104,6 +104,8 @@ export function deriveReviewQueueItem(params: {
 }): ReviewQueueItem {
   const { request, patient, run } = params;
   const agingHours = getAgingHours(request.lastUpdated);
+  const backendConfidence = request.confidenceScore;
+  const flaggedReviewFields = request.reviewFields?.filter((field) => field.hitlRequired) || [];
 
   const statusBaseScore: Record<PARequest['status'], number> = {
     approved: 93,
@@ -135,8 +137,16 @@ export function deriveReviewQueueItem(params: {
   if (agingHours > 24 && request.status !== 'approved') confidenceScore -= 8;
 
   confidenceScore = clamp(Math.round(confidenceScore), 18, 98);
+  if (typeof backendConfidence === 'number' && Number.isFinite(backendConfidence)) {
+    confidenceScore = clamp(Math.round(backendConfidence), 0, 100);
+  }
 
   const reasons: string[] = [];
+  if (flaggedReviewFields.length > 0) {
+    reasons.push(
+      `Backend review flagged ${flaggedReviewFields.length} field${flaggedReviewFields.length === 1 ? '' : 's'} for manual validation.`
+    );
+  }
   if (request.status === 'denied') {
     reasons.push(
       request.denialReason
@@ -179,6 +189,7 @@ export function deriveReviewQueueItem(params: {
     !patient?.providerNpi ? 'Rendering provider NPI / service location' : null,
     !request.procedureCode ? 'Procedure and diagnosis coding' : null,
     run?.status === 'failed' ? 'Clean rerun after failed automation' : null,
+    ...flaggedReviewFields.map((field) => field.fieldName),
   ].filter(Boolean) as string[];
 
   const evidence = [
@@ -187,8 +198,10 @@ export function deriveReviewQueueItem(params: {
     patient?.memberId ? `Member ID ${patient.memberId}` : null,
     patient?.providerName ? `Ordering provider ${patient.providerName}` : null,
     request.approvalCode ? `Approval code ${request.approvalCode}` : null,
+    request.policyRulesRef ? `Policy rules ${request.policyRulesRef}` : null,
     run ? `${getAgentTypeLabel(run.type)} ${run.status}` : null,
     run?.logs[run.logs.length - 1] ? run.logs[run.logs.length - 1] : null,
+    ...flaggedReviewFields.slice(0, 3).map((field) => `${field.fieldName} ${Math.round(field.confidence * 100)}%`),
   ].filter(Boolean) as string[];
 
   let recommendedAction: ReviewRecommendation = 'monitor';
@@ -223,11 +236,13 @@ export function deriveReviewQueueItem(params: {
   }
 
   const requiresHumanReview =
-    request.status === 'denied' ||
-    request.status === 'more_info_needed' ||
-    run?.status === 'failed' ||
-    agingHours > 12 ||
-    confidenceScore < 78;
+    typeof request.requiresHumanReview === 'boolean'
+      ? request.requiresHumanReview
+      : request.status === 'denied' ||
+        request.status === 'more_info_needed' ||
+        run?.status === 'failed' ||
+        agingHours > 12 ||
+        confidenceScore < 78;
 
   return {
     request,

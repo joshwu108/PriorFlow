@@ -1,0 +1,7 @@
+UnitedHealthcare Keytruda coverage criteria.
+
+Keytruda is covered only if the patient has a confirmed diagnosis supported by pathology.
+Coverage requires prior authorization when PD-L1 expression is at least 1%.
+Documentation must be submitted prior to treatment start and in addition to imaging or staging evidence.
+Authorization is not required when the request is for an already approved continuation of therapy.
+Treatment is authorized following failure of standard chemotherapy when clinically appropriate.

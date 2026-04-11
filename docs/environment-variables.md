@@ -40,6 +40,7 @@ The frontend reads Vite-prefixed variables from the same root `.env` via the `en
 |----------|----------|-------------|
 | `CMM_USERNAME` | **Yes** | Username for the [CoverMyMeds](https://covermymeds.com) test portal. Used by Agent 2 (PA Form Filler) and Agent 3 (Status Monitor). |
 | `CMM_PASSWORD` | **Yes** | Password for the CoverMyMeds test portal. Never logged or written to output files. |
+| `PRESCRIBER_EMAIL` | **Yes** for PA submission flows | Email address used for the demo's `Send To Prescriber` handoff in CoverMyMeds. Must be configured locally; no default is committed in source. |
 
 ### Stedi
 
@@ -91,9 +92,11 @@ Used by the `/api/intake` endpoint to parse uploaded patient chart documents.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LMNR_PROJECT_API_KEY` | No | Project API key for [Laminar](https://lmnr.ai) tracing. Enables distributed traces across agent steps. |
+| `LMNR_PROJECT_API_KEY` | No | Project API key for [Laminar](https://lmnr.ai) tracing. Enables outer-span traces with PHI-redacted `input_preview` / `output_preview` fields only. |
 | `LMNR_BASE_URL` | No | Override for the Laminar ingestion endpoint (leave blank to use the default). |
 | `LAMINAR_API_KEY` | No | Backward-compatible alias for `LMNR_PROJECT_API_KEY`. Either variable is accepted. |
+
+Browser Use / Playwright auto-instrumentation is intentionally disabled. Laminar receives only app-level spans plus PHI-redacted preview attributes.
 
 ---
 
@@ -133,6 +136,7 @@ BROWSER_HEADLESS=false
 # CoverMyMeds (test portal)
 CMM_USERNAME=your_cmm_username
 CMM_PASSWORD=your_cmm_password
+PRESCRIBER_EMAIL=prior-auth-demo@example.com
 
 # Stedi
 STEDI_API_KEY=test_...
