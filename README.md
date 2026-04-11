@@ -116,6 +116,18 @@ uv run uvicorn server.main:app --reload --port 8000
 cd frontend && npm run dev
 ```
 
+Or run the Dockerized local stack:
+
+```bash
+docker compose up --build
+```
+
+This starts the backend and frontend with environment variables loaded from the root `.env`. To also run the Convex watcher in Docker, enable the optional profile:
+
+```bash
+docker compose --profile convex up --build
+```
+
 ## Running the Agents
 
 Each agent can be invoked individually via the CLI scripts or triggered through the API. See [docs/agents.md](docs/agents.md) for detailed usage, flags, and expected output.
@@ -222,6 +234,7 @@ yconichackathon/
 
 ```bash
 uv run pytest tests/
+npm test
 ```
 
 ## Architecture

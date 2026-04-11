@@ -2,6 +2,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import json
 
+from server.config import settings
 from server.main import app
 
 client = TestClient(app)
@@ -11,6 +12,25 @@ def test_health():
     resp = client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json().get("status") == "ok"
+
+
+def test_root_health_alias():
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json().get("status") == "ok"
+
+
+def test_protected_route_requires_api_key_when_configured(monkeypatch):
+    monkeypatch.setattr(settings, "PRIORFLOW_API_KEY", "test-key")
+    resp = client.get("/api/patients")
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Missing X-API-Key header"
+
+
+def test_protected_route_accepts_valid_api_key(monkeypatch):
+    monkeypatch.setattr(settings, "PRIORFLOW_API_KEY", "test-key")
+    resp = client.get("/api/patients", headers={"X-API-Key": "test-key"})
+    assert resp.status_code == 200
 
 
 def test_list_patients():
