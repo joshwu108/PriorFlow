@@ -592,10 +592,20 @@ async def _persist_output_file(mrn: str, prefix: str):
 
 async def _send_pa_submission_alert(mrn: str, data: dict):
     """Send an Agentmail alert when a PA submission completes."""
-    print(f"[ORCHESTRATOR] 📧 Triggering PA submission alert for {mrn}")
+    logger.info(
+        "Preparing PA submission alert for %s",
+        mrn,
+        extra={"mrn": mrn, "component": "orchestrator", "action": "send_pa_submission_alert"},
+    )
     try:
         patient_name = _lookup_patient_name(mrn)
-        create_pa_inbox(mrn)
+        inbox_ready = create_pa_inbox(mrn)
+        if not inbox_ready:
+            logger.warning(
+                "Agentmail inbox verification failed for %s before PA submission alert",
+                mrn,
+                extra={"mrn": mrn, "component": "orchestrator", "action": "send_pa_submission_alert"},
+            )
         med_or_proc = data.get("medication_or_procedure", "")
         submission_id = data.get("submission_id", "")
         from shared.models import AlertPayload
@@ -607,16 +617,26 @@ async def _send_pa_submission_alert(mrn: str, data: dict):
             details=f"PA submitted for {med_or_proc}. Submission ID: {submission_id}".strip(),
             timestamp=datetime.now(UTC),
         )
-        await send_pa_alert(payload)
-    except Exception as exc:
-        print(f"[ORCHESTRATOR] ❌ PA submission alert failed for {mrn}: {type(exc).__name__}: {exc}")
+        sent = await send_pa_alert(payload)
+        if not sent:
+            logger.warning(
+                "PA submission alert send returned false for %s",
+                mrn,
+                extra={"mrn": mrn, "component": "orchestrator", "action": "send_pa_submission_alert"},
+            )
+    except Exception:
         logger.warning("Failed to send PA submission alert for %s", mrn, exc_info=True)
 
 
 async def _send_status_alert(mrn: str, data: dict):
     """Send an Agentmail alert when a status update is detected."""
     status = str(data.get("status", "")).lower()
-    print(f"[ORCHESTRATOR] 📧 Triggering status alert for {mrn} (status={status})")
+    logger.info(
+        "Preparing status alert for %s with status %s",
+        mrn,
+        status,
+        extra={"mrn": mrn, "component": "orchestrator", "action": "send_status_alert"},
+    )
     try:
         patient_name = _lookup_patient_name(mrn)
         notes = data.get("notes", "")
@@ -626,11 +646,21 @@ async def _send_status_alert(mrn: str, data: dict):
         elif status == "denied":
             payload = build_denial_alert(patient_name, mrn, Portal.COVERMYMEDS, denial_reason or notes)
         else:
-            print(f"[ORCHESTRATOR] ⏭️  Skipping alert — status '{status}' doesn't need one")
+            logger.info(
+                "Skipping status alert for %s because status %s does not require notification",
+                mrn,
+                status,
+                extra={"mrn": mrn, "component": "orchestrator", "action": "send_status_alert"},
+            )
             return
-        await send_pa_alert(payload)
-    except Exception as exc:
-        print(f"[ORCHESTRATOR] ❌ Status alert failed for {mrn}: {type(exc).__name__}: {exc}")
+        sent = await send_pa_alert(payload)
+        if not sent:
+            logger.warning(
+                "Status alert send returned false for %s",
+                mrn,
+                extra={"mrn": mrn, "component": "orchestrator", "action": "send_status_alert"},
+            )
+    except Exception:
         logger.warning("Failed to send status alert for %s", mrn, exc_info=True)
 
 
@@ -644,12 +674,27 @@ async def _write_fixture_output(mrn: str, prefix: str):
     fixture_name, output_name = mapping[prefix]
     fixture_path = FIXTURES_DIR / fixture_name
     if not fixture_path.exists():
+        logger.info(
+            "Fixture output source missing for %s (%s)",
+            mrn,
+            prefix,
+            extra={"mrn": mrn, "component": "orchestrator", "action": "write_fixture_output", "prefix": prefix},
+        )
         return
-    with open(fixture_path) as f:
-        data = json.load(f)
-    data["mrn"] = mrn
-    with open(OUTPUT_DIR / output_name, "w") as f:
-        json.dump(data, f, indent=2, default=str)
+    try:
+        with open(fixture_path) as f:
+            data = json.load(f)
+        data["mrn"] = mrn
+        with open(OUTPUT_DIR / output_name, "w") as f:
+            json.dump(data, f, indent=2, default=str)
+    except Exception:
+        logger.warning(
+            "Failed to copy fixture output for %s (%s)",
+            mrn,
+            prefix,
+            extra={"mrn": mrn, "component": "orchestrator", "action": "write_fixture_output", "prefix": prefix},
+            exc_info=True,
+        )
 
 
 async def get_run_status(run_id: str) -> Optional[dict]:
@@ -683,7 +728,7 @@ async def get_run_status(run_id: str) -> Optional[dict]:
                     "error_message": item.get("errorMessage"),
                 }
         except Exception:
-            pass
+            logger.warning("Failed to query Convex run status for %s", run_id, exc_info=True)
     return None
 
 
@@ -717,6 +762,10 @@ def _read_pa_required(mrn: str) -> bool:
     output_file = OUTPUT_DIR / f"eligibility_{mrn}.json"
     if not output_file.exists():
         return True
-    with open(output_file) as f:
-        data = json.load(f)
-    return bool(data.get("pa_required", True))
+    try:
+        with open(output_file) as f:
+            data = json.load(f)
+        return bool(data.get("pa_required", True))
+    except Exception:
+        logger.warning("Failed to read PA requirement flag for %s", mrn, exc_info=True)
+        return True

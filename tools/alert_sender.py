@@ -1,9 +1,12 @@
 """Build and send PA status alert payloads via Agentmail."""
 
+import logging
 import os
 from datetime import datetime, UTC
 
 from shared.models import AlertPayload, Portal
+
+logger = logging.getLogger(__name__)
 
 
 def build_approval_alert(
@@ -45,27 +48,44 @@ def build_delay_alert(
     )
 
 
-def create_pa_inbox(mrn: str) -> None:
+def create_pa_inbox(mrn: str) -> bool:
     """Create (or verify) a dedicated Agentmail inbox for a patient's PA.
 
     In demo mode (no AGENTMAIL_API_KEY) this is a no-op.
     """
     api_key = os.getenv("AGENTMAIL_API_KEY", "").strip()
     if not api_key:
-        print(f"[alert_sender] Demo mode — inbox creation skipped for {mrn}")
-        return
+        logger.info(
+            "Agentmail inbox creation skipped in demo mode for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "agentmail", "action": "create_inbox"},
+        )
+        return True
 
     try:
         import httpx
 
-        httpx.post(
+        response = httpx.post(
             "https://api.agentmail.to/inboxes",
             headers={"Authorization": f"Bearer {api_key}"},
             json={"mrn": mrn, "label": f"PA-{mrn}"},
             timeout=10.0,
         )
-    except Exception as exc:  # noqa: BLE001
-        print(f"[alert_sender] Failed to create inbox for {mrn}: {exc}")
+        response.raise_for_status()
+        logger.info(
+            "Created or verified Agentmail inbox for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "agentmail", "action": "create_inbox"},
+        )
+        return True
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "Failed to create Agentmail inbox for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "agentmail", "action": "create_inbox"},
+            exc_info=True,
+        )
+        return False
 
 
 async def send_pa_alert(payload: AlertPayload) -> bool:
@@ -75,9 +95,16 @@ async def send_pa_alert(payload: AlertPayload) -> bool:
     """
     api_key = os.getenv("AGENTMAIL_API_KEY", "").strip()
     if not api_key:
-        print(
-            f"[alert_sender] Demo mode — alert not sent: {payload.event_type} "
-            f"for {payload.patient_name} ({payload.mrn})"
+        logger.info(
+            "Agentmail alert skipped in demo mode: %s for %s",
+            payload.event_type,
+            payload.mrn,
+            extra={
+                "mrn": payload.mrn,
+                "component": "agentmail",
+                "action": "send_alert",
+                "event_type": payload.event_type,
+            },
         )
         return True
 
@@ -91,7 +118,29 @@ async def send_pa_alert(payload: AlertPayload) -> bool:
                 json=payload.model_dump(mode="json"),
             )
             response.raise_for_status()
+            logger.info(
+                "Sent Agentmail alert %s for %s",
+                payload.event_type,
+                payload.mrn,
+                extra={
+                    "mrn": payload.mrn,
+                    "component": "agentmail",
+                    "action": "send_alert",
+                    "event_type": payload.event_type,
+                },
+            )
             return True
-    except Exception as exc:  # noqa: BLE001
-        print(f"[alert_sender] Failed to send alert: {exc}")
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "Failed to send Agentmail alert %s for %s",
+            payload.event_type,
+            payload.mrn,
+            extra={
+                "mrn": payload.mrn,
+                "component": "agentmail",
+                "action": "send_alert",
+                "event_type": payload.event_type,
+            },
+            exc_info=True,
+        )
         return False

@@ -8,6 +8,7 @@ Owned by Dev 2.
 """
 
 from datetime import datetime, UTC
+import logging
 
 from agents.base import (
     load_chart,
@@ -33,6 +34,8 @@ except Exception:  # noqa: BLE001
             return fn
 
         return _decorator
+
+logger = logging.getLogger(__name__)
 
 STEDI_LOGIN_URL = "https://portal.stedi.com/auth"
 STEDI_PORTAL_URL = "https://portal.stedi.com/"
@@ -180,8 +183,8 @@ async def check_eligibility_stedi(mrn: str):
             try:
                 await client.sessions.update_session(session_id, action="stop")
             except Exception:
-                pass
+                logger.warning("Failed to stop eligibility session for %s", mrn, exc_info=True)
         try:
             await client.close()
         except Exception:
-            pass
+            logger.warning("Failed to close eligibility client for %s", mrn, exc_info=True)

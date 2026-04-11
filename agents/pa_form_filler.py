@@ -12,6 +12,7 @@ Owned by Dev 3.
 """
 
 import json
+import logging
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
@@ -47,6 +48,7 @@ CLOUD_MODEL = (
     or "claude-sonnet-4.6"
 )
 EXTRACTION_DIR = Path("output") / "minimax"
+logger = logging.getLogger(__name__)
 
 
 def _format_phone(raw: str) -> str:
@@ -292,9 +294,8 @@ async def fill_covermymeds_pa(mrn: str):
         return submission
 
     except Exception as e:
-        import traceback
         print(f"❌ Agent failed for {mrn}: {e}")
-        traceback.print_exc()
+        logger.warning("PA form filler failed for %s", mrn, exc_info=True)
         # Try to salvage result if task actually completed
         try:
             task_result = await client.tasks.get_task(task.id)
@@ -303,7 +304,7 @@ async def fill_covermymeds_pa(mrn: str):
                 submission = await _post_process(mrn, chart, task_result)
                 return submission
         except Exception:
-            pass
+            logger.warning("Failed to salvage PA task result for %s", mrn, exc_info=True)
         raise RuntimeError(f"PA form filler failed for {mrn}: {e}") from e
     finally:
         try:
@@ -312,7 +313,11 @@ async def fill_covermymeds_pa(mrn: str):
                 action="stop",
             )
         except Exception:
-            pass
+            logger.warning("Failed to stop PA form filler session for %s", mrn, exc_info=True)
+        try:
+            await client.close()
+        except Exception:
+            logger.warning("Failed to close PA form filler client for %s", mrn, exc_info=True)
 
 
 async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
@@ -322,13 +327,23 @@ async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
     from shared.models import PARequest, PAStatusEnum, Portal
     from tools.db_client import save_pa_request
 
-    # Generate clinical justification
-    chart_pydantic = load_chart_pydantic(mrn)
-    narrative = gen_justification(chart_pydantic)
-
     med_name = chart.get("medication", {}).get("name", "Unknown")
     med_dose = chart.get("medication", {}).get("dose", "")
     now = datetime.now(timezone.utc)
+    medication = f"{med_name} {med_dose}".strip()
+
+    narrative = "Clinical justification unavailable due to post-processing error."
+    try:
+        chart_pydantic = load_chart_pydantic(mrn)
+        narrative = gen_justification(chart_pydantic)
+    except Exception:
+        logger.warning(
+            "PA post-processing step failed for %s during %s",
+            mrn,
+            "generate_justification",
+            extra={"mrn": mrn, "step": "generate_justification"},
+            exc_info=True,
+        )
 
     fields_filled = [
         "patient_first_name", "patient_last_name", "patient_dob", "patient_gender",
@@ -345,7 +360,7 @@ async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
     pa_request = PARequest(
         mrn=mrn,
         portal=Portal.COVERMYMEDS,
-        medication_or_procedure=f"{med_name} {med_dose}".strip(),
+        medication_or_procedure=medication,
         status=PAStatusEnum.SUBMITTED,
         fields_filled=fields_filled,
         gaps_detected=gaps_detected,
@@ -354,17 +369,39 @@ async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
         updated_at=now,
     )
 
-    await save_pa_request(pa_request)
+    try:
+        await save_pa_request(pa_request)
+    except Exception:
+        logger.warning(
+            "PA post-processing step failed for %s during %s",
+            mrn,
+            "save_pa_request",
+            extra={"mrn": mrn, "step": "save_pa_request"},
+            exc_info=True,
+        )
+        save_output(
+            f"pa_submission_{mrn}.json",
+            pa_request.model_dump(mode="json"),
+        )
 
     # Store outcome in Supermemory for future learning
     from tools.memory_client import store_pa_outcome
-    store_pa_outcome(
-        mrn=mrn,
-        payer=chart.get("insurance", {}).get("payer", ""),
-        medication=f"{med_name} {med_dose}".strip(),
-        status=PAStatusEnum.SUBMITTED.value,
-        justification=narrative,
-    )
+    try:
+        store_pa_outcome(
+            mrn=mrn,
+            payer=chart.get("insurance", {}).get("payer", ""),
+            medication=medication,
+            status=PAStatusEnum.SUBMITTED.value,
+            justification=narrative,
+        )
+    except Exception:
+        logger.warning(
+            "PA post-processing step failed for %s during %s",
+            mrn,
+            "store_pa_outcome",
+            extra={"mrn": mrn, "step": "store_pa_outcome"},
+            exc_info=True,
+        )
 
     submission = {
         "mrn": mrn,
@@ -475,6 +512,7 @@ Select "Email" method, confirm and send.
 
     except Exception as e:
         print(f"❌ Key flow agent failed: {e}")
+        logger.warning("PA key flow failed for %s", mrn, exc_info=True)
         return None
     finally:
         try:
@@ -483,4 +521,8 @@ Select "Email" method, confirm and send.
                 action="stop",
             )
         except Exception:
-            pass
+            logger.warning("Failed to stop PA key flow session for %s", mrn, exc_info=True)
+        try:
+            await client.close()
+        except Exception:
+            logger.warning("Failed to close PA key flow client for %s", mrn, exc_info=True)
