@@ -10,13 +10,13 @@ Owned by Dev 2.
 import os
 from datetime import datetime, UTC
 
-from browser_use_sdk import AsyncBrowserUse
 from dotenv import load_dotenv
 
 from agents.base import (
     load_chart,
     get_sensitive_data,
 )
+from agents.browser_use_client import AsyncBrowserUse
 from shared.constants import (
     STEDI_URL,
     DEFAULT_MAX_STEPS_ELIGIBILITY,
@@ -62,9 +62,7 @@ You are a healthcare eligibility verification assistant.
 
 1. Open {STEDI_PORTAL_URL}.
 2. If already authenticated via existing profile session, continue without logging in.
-3. Only if login is required, use:
-   - Email: x]stedi_email[x
-   - Password: x]stedi_password[x
+3. Only if login is required, use the Browser Use secrets already provided for Stedi.
 4. Ensure Test mode is ON.
 5. Create a new eligibility check.
 6. Select payer strictly based on the insurance plan/payer from chart: "{insurance['payer']}".
@@ -111,7 +109,11 @@ async def check_eligibility_stedi(mrn: str):
     chart = load_chart(mrn)
     task_prompt = _build_task_prompt(mrn, chart)
     profile_id = os.getenv("BROWSER_USE_PROFILE_ID") or None
-    llm = os.getenv("BROWSER_USE_LLM", "browser-use-2.0")
+    model = (
+        os.getenv("BROWSER_USE_MODEL")
+        or os.getenv("BROWSER_USE_LLM")
+        or "claude-sonnet-4.6"
+    )
     client = AsyncBrowserUse(api_key=os.getenv("BROWSER_USE_API_KEY"))
     session_id: str | None = None
 
@@ -126,34 +128,23 @@ async def check_eligibility_stedi(mrn: str):
         if hasattr(session, "live_url"):
             print(f"👁️  Live view: {session.live_url}")
 
-        # Always provide explicit credentials for login fallback.
-        # Keep profile session enabled to avoid MFA when cookies are valid.
-        #
-        # Browser Use secrets dict key format:
-        #   - Named keys (e.g. "stedi_email") are available to the LLM agent as
-        #     named references it can inject directly into form fields by name.
-        #   - URL-pattern keys (e.g. "https://*.stedi.com") tell Browser Use to
-        #     auto-inject credentials whenever the browser navigates to a matching
-        #     origin.  The value must be "username|||password" — Browser Use splits
-        #     on the triple-pipe ("|||") separator to produce the username and
-        #     password fields expected by the browser's credential manager.
+        # Browser Use Cloud docs scope secrets by domain and accept
+        # "username:password" values for portal login flows.
         secrets: dict[str, str] = {
-            "stedi_email": sensitive["stedi_email"],
-            "stedi_password": sensitive["stedi_password"],
-            "https://portal.stedi.com": f"{sensitive['stedi_email']}|||{sensitive['stedi_password']}",
-            "https://*.stedi.com": f"{sensitive['stedi_email']}|||{sensitive['stedi_password']}",
+            "portal.stedi.com": f"{sensitive['stedi_email']}:{sensitive['stedi_password']}",
+            "*.stedi.com": f"{sensitive['stedi_email']}:{sensitive['stedi_password']}",
         }
 
         task = await client.tasks.create_task(
             session_id=session_id,
-            llm=llm,
+            llm=model,
             task=task_prompt,
             start_url=STEDI_PORTAL_URL,
             max_steps=DEFAULT_MAX_STEPS_ELIGIBILITY,
             vision=True,
             flash_mode=True,
             thinking=True,
-            allowed_domains=["stedi.com", "portal.stedi.com"],
+            allowed_domains=["portal.stedi.com", "*.stedi.com"],
             secrets=secrets,
             metadata={
                 "agent": "eligibility",

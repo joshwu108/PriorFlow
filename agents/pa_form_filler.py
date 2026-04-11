@@ -6,12 +6,11 @@ fills the form with chart data, writes clinical justification, and submits.
 
 This is the CORE DEMO FEATURE — the "money" agent.
 
-Uses Browser Use Cloud SDK (v2 API + browser-use-2.0) for stealth browser automation.
+Uses Browser Use Cloud SDK for stealth browser automation.
 
 Owned by Dev 3.
 """
 
-from browser_use_sdk import AsyncBrowserUse
 from dotenv import load_dotenv
 import json
 import os
@@ -20,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agents.base import load_chart, save_output, get_sensitive_data
+from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
 from shared.constants import (
     COVERMYMEDS_URL,
@@ -45,8 +45,11 @@ load_dotenv()
 CLOUD_PROFILE_ID = os.getenv(
     "BROWSER_USE_PROFILE_ID", "bcf273d4-abc4-40c4-b506-8ad330d4c678"
 )
-# SDK v2.0.x default base_url is https://api.browser-use.com/api/v2 — do NOT override
-CLOUD_LLM = os.getenv("BROWSER_USE_LLM", "browser-use-2.0")
+CLOUD_MODEL = (
+    os.getenv("BROWSER_USE_MODEL")
+    or os.getenv("BROWSER_USE_LLM")
+    or "claude-sonnet-4.6"
+)
 EXTRACTION_DIR = Path("output") / "minimax"
 
 
@@ -141,7 +144,7 @@ IMPORTANT: Be efficient — combine actions, avoid unnecessary scrolling/searchi
 
 ═══ STEP 1: LOGIN ═══
 Log in if needed (skip if already on dashboard):
-  - Enter your username and password in the login form fields.
+  - Use the Browser Use secrets already provided for CoverMyMeds.
 
 2FA HANDLING (only if prompted):
   a) Click "Send me an email" to trigger the code.
@@ -214,7 +217,6 @@ Data provenance:
 async def fill_covermymeds_pa(mrn: str):
     """Drive the CoverMyMeds portal to submit a prior authorization.
 
-    Uses Browser Use Cloud SDK with v2 API.
     Flow: Login → New Request → Enter med + demographics → Select form →
     Fill Caremark ePA fields → Send To Prescriber.
     """
@@ -252,22 +254,13 @@ async def fill_covermymeds_pa(mrn: str):
         # Run the browser automation task
         task = await client.tasks.create_task(
             session_id=session.id,
-            llm=CLOUD_LLM,
+            llm=CLOUD_MODEL,
             task=task_prompt,
             start_url=COVERMYMEDS_URL,
-            # Browser Use secrets dict key format:
-            #   URL-pattern keys auto-inject credentials when the browser
-            #   navigates to a matching origin.  The OIDC login endpoint
-            #   requires a combined "username|||password" value — Browser Use
-            #   splits on the triple-pipe ("|||") separator and maps the two
-            #   parts to the browser credential manager's username and password
-            #   fields.  Non-OIDC origins (*.covermymeds.com / *.covermymeds.health)
-            #   receive individual credential values so the LLM agent can
-            #   reference them by domain context without the combined format.
+            allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
             secrets={
-                "https://*.covermymeds.com": sensitive["cmm_username"],
-                "https://*.covermymeds.health": sensitive["cmm_password"],
-                "https://oidc.covermymeds.com": f"{sensitive['cmm_username']}|||{sensitive['cmm_password']}",
+                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
             },
             system_prompt_extension=(
                 "EFFICIENCY RULES:\n"
@@ -313,7 +306,7 @@ async def fill_covermymeds_pa(mrn: str):
                 return submission
         except Exception:
             pass
-        return None
+        raise RuntimeError(f"PA form filler failed for {mrn}: {e}") from e
     finally:
         try:
             await client.sessions.update_session(
@@ -412,6 +405,7 @@ async def fill_covermymeds_from_key(
     client = AsyncBrowserUse(
         api_key=os.getenv("BROWSER_USE_API_KEY"),
     )
+    sensitive = get_sensitive_data()
 
     session = await client.sessions.create_session(
         profile_id=CLOUD_PROFILE_ID,
@@ -422,7 +416,7 @@ async def fill_covermymeds_from_key(
     try:
         task = await client.tasks.create_task(
             session_id=session.id,
-            llm=CLOUD_LLM,
+            llm=CLOUD_MODEL,
             task=f"""
 You are a prior authorization specialist. A pharmacy has initiated a PA request
 and sent a fax with an access key. Complete the PA using the key.
@@ -445,6 +439,11 @@ Click "Send To Prescriber" and enter: abhi.pasam@gmail.com
 Select "Email" method, confirm and send.
 """,
             start_url=COVERMYMEDS_KEY_URL,
+            allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
+            secrets={
+                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+            },
             thinking=True,
             system_prompt_extension=(
                 "Be efficient. Fill adjacent fields together. "

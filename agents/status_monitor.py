@@ -11,10 +11,10 @@ import os
 import re
 from datetime import datetime, UTC
 
-from browser_use_sdk import AsyncBrowserUse
 from dotenv import load_dotenv
 
 from agents.base import get_sensitive_data
+from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
 from shared.constants import (
     COVERMYMEDS_URL,
@@ -46,9 +46,7 @@ def _build_task_prompt(mrn: str, patient_name: str) -> str:
     return f"""
 You are a PA status monitoring assistant.
 
-1. Navigate to {COVERMYMEDS_URL} and log in with:
-   - username: x]cmm_username[x
-   - password: x]cmm_password[x
+1. Navigate to {COVERMYMEDS_URL}. If login is required, use the Browser Use secrets already provided for CoverMyMeds.
 2. On the dashboard, find the PA request for patient {patient_name} ({mrn}).
 3. Open that request and capture:
    - Current status (Pending / Approved / Denied / More Info Needed / Submitted)
@@ -133,7 +131,11 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
         raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
 
     profile_id = os.getenv("BROWSER_USE_PROFILE_ID") or None
-    llm = os.getenv("BROWSER_USE_LLM", "browser-use-2.0")
+    model = (
+        os.getenv("BROWSER_USE_MODEL")
+        or os.getenv("BROWSER_USE_LLM")
+        or "claude-sonnet-4.6"
+    )
     task_prompt = _build_task_prompt(mrn, patient_name)
     client = AsyncBrowserUse(api_key=api_key)
     session_id: str | None = None
@@ -151,24 +153,17 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
 
         task = await client.tasks.create_task(
             session_id=session_id,
-            llm=llm,
+            llm=model,
             task=task_prompt,
             start_url=COVERMYMEDS_URL,
             max_steps=DEFAULT_MAX_STEPS_STATUS_MONITOR,
             vision=True,
             flash_mode=True,
             thinking=True,
-            allowed_domains=["covermymeds.com", "covermymeds.health"],
-            # Browser Use secrets dict key format:
-            # URL-pattern keys auto-inject credentials for matching origins.
-            # The OIDC endpoint requires "username|||password" (triple-pipe
-            # separator); Browser Use splits this into username and password
-            # for the browser credential manager.  Individual domain keys
-            # supply each credential separately for non-OIDC origins.
+            allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
             secrets={
-                "https://*.covermymeds.com": sensitive["cmm_username"],
-                "https://*.covermymeds.health": sensitive["cmm_password"],
-                "https://oidc.covermymeds.com": f"{sensitive['cmm_username']}|||{sensitive['cmm_password']}",
+                "*.covermymeds.com": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
+                "*.covermymeds.health": f"{sensitive['cmm_username']}:{sensitive['cmm_password']}",
             },
             metadata={"agent": "status_monitor", "portal": "covermymeds", "mrn": mrn},
             system_prompt_extension=(

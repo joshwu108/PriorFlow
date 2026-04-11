@@ -385,7 +385,12 @@ async def _run_pa_submission(mrn: str, portal: Portal):
             _log_step(run_id, "Launching Browser Use agent for CoverMyMeds")
             _log_step(run_id, "Navigating to CoverMyMeds portal")
             _log_step(run_id, "Authenticating with portal credentials")
-        await fill_covermymeds_pa(mrn)
+        result = await fill_covermymeds_pa(mrn)
+        if not result:
+            raise RuntimeError(f"PA submission agent returned empty result for {mrn}")
+        output_file = OUTPUT_DIR / f"pa_submission_{mrn}.json"
+        if not output_file.exists():
+            raise RuntimeError(f"PA submission output file was not created for {mrn}")
         if run_id:
             _log_step(run_id, "PA form filled and submitted via browser automation")
             # Check for GIF recording

@@ -14,6 +14,15 @@ from server.services.convex_client import convex_client
 BASE = Path(__file__).parent.parent
 
 
+def strip_nulls(obj):
+    """Recursively remove keys with None values from dicts (Convex v.optional means absent, not null)."""
+    if isinstance(obj, dict):
+        return {k: strip_nulls(v) for k, v in obj.items() if v is not None}
+    if isinstance(obj, list):
+        return [strip_nulls(i) for i in obj]
+    return obj
+
+
 async def main():
     if not convex_client.enabled:
         print("Convex not configured; skipping seed.")
@@ -51,11 +60,7 @@ async def seed_patients():
             "provider": chart["provider"],
             "chartJson": json.dumps(chart),
         }
-        if args.get("medication") is None:
-            args.pop("medication")
-        if args.get("procedure") is None:
-            args.pop("procedure")
-        await convex_client.mutation("patients:create", args)
+        await convex_client.mutation("patients:create", strip_nulls(args))
         print(f"Seeded patient {chart['patient']['mrn']}")
 
 
