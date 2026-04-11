@@ -311,9 +311,7 @@ async def test_dispatch_full_flow_returns_actual_pa_required(monkeypatch):
         return "pa-run"
 
     async def fake_wait_for_run(run_id: str):
-        if run_id == "elig-run":
-            return ({"success": True}, None)
-        return ({"success": True}, None)
+        return {"success": True}
 
     async def fake_dispatch_status_check(_mrn: str):
         raise AssertionError("status check should not run when pa_required is false")

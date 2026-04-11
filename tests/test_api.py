@@ -12,6 +12,8 @@ def test_health():
     resp = client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json().get("status") == "ok"
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("X-Frame-Options") == "DENY"
 
 
 def test_root_health_alias():
@@ -347,3 +349,26 @@ def test_intake_pdf_rejects_non_pdf():
         files={"file": ("chart.txt", b"hello", "text/plain")},
     )
     assert resp.status_code == 400
+
+
+def test_agentmail_webhook_optional_secret_accepts(monkeypatch):
+    monkeypatch.setattr(settings, "AGENTMAIL_WEBHOOK_SECRET", "")
+    resp = client.post("/api/webhooks/agentmail", json={})
+    assert resp.status_code == 200
+    assert resp.json().get("status") == "ok"
+
+
+def test_agentmail_webhook_rejects_without_secret_when_configured(monkeypatch):
+    monkeypatch.setattr(settings, "AGENTMAIL_WEBHOOK_SECRET", "test-webhook-secret")
+    resp = client.post("/api/webhooks/agentmail", json={})
+    assert resp.status_code == 403
+
+
+def test_agentmail_webhook_accepts_valid_secret_header(monkeypatch):
+    monkeypatch.setattr(settings, "AGENTMAIL_WEBHOOK_SECRET", "test-webhook-secret")
+    resp = client.post(
+        "/api/webhooks/agentmail",
+        json={},
+        headers={"X-Priorflow-Webhook-Secret": "test-webhook-secret"},
+    )
+    assert resp.status_code == 200

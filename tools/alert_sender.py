@@ -144,3 +144,26 @@ async def send_pa_alert(payload: AlertPayload) -> bool:
             exc_info=True,
         )
         return False
+
+
+def get_pa_email_history(mrn: str) -> list[dict[str, str]]:
+    """Return inbox history for a PA case.
+
+    The mailbox history endpoint is not wired in local demo mode yet, so we
+    expose a stable empty-state contract for the frontend and tests.
+    """
+    api_key = os.getenv("AGENTMAIL_API_KEY", "").strip()
+    if not api_key:
+        logger.info(
+            "Agentmail history lookup skipped in demo mode for %s",
+            mrn,
+            extra={"mrn": mrn, "component": "agentmail", "action": "get_email_history"},
+        )
+        return []
+
+    logger.info(
+        "Agentmail history lookup not yet implemented for %s",
+        mrn,
+        extra={"mrn": mrn, "component": "agentmail", "action": "get_email_history"},
+    )
+    return []

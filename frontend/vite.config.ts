@@ -21,6 +21,9 @@ export default defineConfig({
       // Alias for Convex generated types (at project root)
       '@convex': path.resolve(__dirname, '../convex'),
     },
+    // Ensure bare "convex" imports from ../convex/_generated/ resolve to the
+    // frontend's own node_modules copy, not just the project root.
+    dedupe: ['convex', 'react', 'react-dom'],
   },
 
   // File types to support raw imports. Never add .css, .tsx, or .ts files to this.

@@ -1,0 +1,15 @@
+[run]
+source =
+    server
+    tools
+    shared
+omit =
+    server/services/orchestrator.py
+    tools/flexpa_client.py
+    tools/minimax_client.py
+    tools/minimax_extractor.py
+
+[report]
+fail_under = 100
+show_missing = True
+skip_covered = False

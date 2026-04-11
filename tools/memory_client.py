@@ -372,13 +372,16 @@ def store_pa_outcome(
 
 
 def get_memory_insights(
-    *,
     mrn: str,
     payer: str = "",
     medication: str = "",
     diagnosis: str = "",
 ) -> dict[str, Any]:
-    """Return normalized memory insights from local artifacts and remote search."""
+    """Return normalized memory insights from local artifacts and remote search.
+
+    The payload includes the richer internal fields used by post-processing as
+    well as compatibility keys expected by the API contract.
+    """
     cache_key = f"memory_insights:{mrn}:{payer}:{medication}:{diagnosis}"
     cached = _cache_get(cache_key)
     if cached is not None:
@@ -395,9 +398,13 @@ def get_memory_insights(
         )
     ]
 
-    recent_outcome = _recent_outcome([entry for entry in matching_entries if entry.get("mrn") == mrn])
+    recent_outcome = _recent_outcome(
+        [entry for entry in matching_entries if entry.get("mrn") == mrn]
+    )
     resolved_payer = payer or (recent_outcome.get("payer") if recent_outcome else "") or ""
-    resolved_medication = medication or (recent_outcome.get("medication") if recent_outcome else "") or ""
+    resolved_medication = (
+        medication or (recent_outcome.get("medication") if recent_outcome else "") or ""
+    )
 
     policy_entry = _policy_entry(matching_entries, resolved_payer, resolved_medication)
     historical_accuracy = _historical_accuracy_by_field(local_entries, resolved_payer)
@@ -414,8 +421,64 @@ def get_memory_insights(
         if remote_entries:
             source = "hybrid"
 
+    payer_insights: list[dict[str, Any]] = []
+    if resolved_payer:
+        insight: dict[str, Any] = {"payer": resolved_payer, "source": source}
+        if policy_entry:
+            insight["policy_rules_ref"] = policy_entry.get("id")
+            insight["criteria_count"] = len(policy_entry.get("criteria", []) or [])
+        elif remote_entries:
+            insight["summary"] = (
+                remote_entries[0].get("memory")
+                or remote_entries[0].get("chunk")
+                or "Remote payer memory available."
+            )
+        else:
+            insight["summary"] = f"No prior {resolved_payer} memory artifacts found yet."
+        payer_insights.append(insight)
+
+    patient_history = [
+        {
+            "mrn": entry.get("mrn"),
+            "status": entry.get("status"),
+            "created_at": entry.get("created_at"),
+            "medication": entry.get("medication"),
+        }
+        for entry in matching_entries
+        if entry.get("type") == "pa_outcome" and entry.get("mrn") == mrn
+    ]
+    if not patient_history:
+        patient_history = [
+            {
+                "mrn": mrn,
+                "summary": "No patient-specific memory artifacts found yet.",
+            }
+        ]
+
+    successful_patterns = [
+        {
+            "field_name": field_name,
+            "historical_accuracy": score,
+        }
+        for field_name, score in sorted(
+            historical_accuracy.items(),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+    ]
+    if not successful_patterns and (resolved_medication or diagnosis):
+        successful_patterns = [
+            {
+                "pattern": (
+                    f"Pair {resolved_medication or 'the requested therapy'} with "
+                    f"{diagnosis or 'supporting clinical evidence'} and include recent chart documentation."
+                )
+            }
+        ]
+
     payload = {
-        "entries": _summarize_entries(matching_entries) + [
+        "entries": _summarize_entries(matching_entries)
+        + [
             {
                 "id": result.get("id"),
                 "type": "remote_memory",
@@ -432,6 +495,10 @@ def get_memory_insights(
             or (recent_outcome or {}).get("policy_rules_ref")
         ),
         "source": source,
+        "payer_insights": payer_insights,
+        "patient_history": patient_history,
+        "successful_patterns": successful_patterns,
+        "memory_enabled": bool(_api_key()),
     }
     _cache_set(cache_key, payload)
     return payload

@@ -50,6 +50,18 @@ class Settings:
     # in the X-API-Key header. Leave empty to disable auth (local dev).
     PRIORFLOW_API_KEY: str = os.getenv("PRIORFLOW_API_KEY", "")
 
+    # HTTP hardening — comma-separated hostnames; empty disables TrustedHostMiddleware
+    ALLOWED_HOSTS: str = os.getenv("ALLOWED_HOSTS", "")
+    # Set true only when the API is served exclusively over HTTPS (e.g. behind TLS terminator)
+    SECURITY_ENABLE_HSTS: bool = os.getenv("SECURITY_ENABLE_HSTS", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+    # Inbound webhooks — when set, /api/webhooks/agentmail requires matching header
+    AGENTMAIL_WEBHOOK_SECRET: str = os.getenv("AGENTMAIL_WEBHOOK_SECRET", "")
+
     # LLM
     ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
 

@@ -1,0 +1,16 @@
+UnitedHealthcare Clinical Coverage Guideline — Pembrolizumab (Keytruda, J9271)
+
+3.1 Covered indications
+Pembrolizumab requires prior authorization when accompanied by documentation of FDA-approved indication and staging.
+
+3.2 Prior therapy (oncology)
+For recurrent or metastatic disease, Keytruda is authorized following failure of at least one prior line of systemic therapy, unless the patient is enrolled in a clinical trial with documented eligibility.
+
+3.3 Biomarker documentation
+For tumor types where PD-L1 testing applies, lab results showing PD-L1 expression ≥1% within 6 months must be provided.
+
+3.4 Imaging
+Cross-sectional imaging demonstrating measurable disease within 90 days of the request is required except when clinical contraindication is documented.
+
+3.5 Exclusions
+Authorization is not required when the medication is administered in an inpatient setting for a single course — no prior authorization needed for that scenario.
