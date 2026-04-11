@@ -2,6 +2,8 @@
 // Calls the FastAPI backend at localhost:8000
 
 import {
+  BACKEND_PA_STATUS_VALUES,
+  BackendPAStatus,
   Patient,
   EligibilityResult,
   PARequest,
@@ -98,7 +100,7 @@ function toEligibilityResult(data: any, patientName?: string): EligibilityResult
   };
 }
 
-const PA_STATUS_MAP: Record<string, PAStatus> = {
+const BACKEND_TO_UI_PA_STATUS_MAP: Record<BackendPAStatus, PAStatus> = {
   pending: 'pending',
   submitted: 'submitting',
   approved: 'approved',
@@ -107,19 +109,24 @@ const PA_STATUS_MAP: Record<string, PAStatus> = {
   cancelled: 'denied',
 };
 
+function isBackendPAStatus(value: unknown): value is BackendPAStatus {
+  return typeof value === 'string' && (BACKEND_PA_STATUS_VALUES as readonly string[]).includes(value);
+}
+
 function toPARequest(data: any): PARequest {
   const medicationOrProcedure = data.medication_or_procedure || data.medicationOrProcedure || '';
   const createdAt = data.created_at || data.createdAt;
   const updatedAt = data.updated_at || data.updatedAt || createdAt;
   const gapsDetected = data.gaps_detected || data.gapsDetected || [];
   const submissionId = data.submission_id || data.submissionId;
+  const backendStatus: BackendPAStatus = isBackendPAStatus(data.status) ? data.status : 'pending';
   return {
     id: data.id || data._id || submissionId || `pa-${data.mrn}`,
     patientId: data.mrn,
     patientName: data.mrn,
     procedureCode: data.diagnosis?.icd10 || '',
     procedureName: medicationOrProcedure,
-    status: PA_STATUS_MAP[data.status] || 'pending',
+    status: BACKEND_TO_UI_PA_STATUS_MAP[backendStatus],
     submittedAt: toISOString(createdAt),
     lastUpdated: toISOString(updatedAt),
     agentRunId: data.run_id || data.runId || undefined,

@@ -26,7 +26,7 @@ except Exception:  # noqa: BLE001
 
         return _decorator
 
-from shared.models import AgentType, Portal, AgentRun, EligibilityResult, PARequest, PAStatusUpdate
+from shared.models import AgentType, Portal, AgentRun, EligibilityResult, PAStatusUpdate
 from server.observability import initialize_laminar
 from server.services.convex_client import convex_client
 from tools import db_client
@@ -520,7 +520,7 @@ async def _complete_run(run_id: str, success: bool, error: Optional[str] = None)
 async def _persist_output_file(mrn: str, prefix: str):
     # Read output file and push into Convex via db_client helpers
     if prefix == "eligibility":
-        path = f"output/eligibility_{mrn}.json"
+        path = OUTPUT_DIR / f"eligibility_{mrn}.json"
         try:
             with open(path) as f:
                 data = json.load(f)
@@ -541,33 +541,21 @@ async def _persist_output_file(mrn: str, prefix: str):
         except Exception:
             logger.warning("Failed to persist eligibility output for %s", mrn, exc_info=True)
     elif prefix == "pa_submission":
-        path = f"output/pa_submission_{mrn}.json"
+        path = OUTPUT_DIR / f"pa_submission_{mrn}.json"
         try:
             with open(path) as f:
                 data = json.load(f)
+            normalized = db_client.normalize_pa_request_payload(data, mrn=mrn)
             # Store in memory so the PA list endpoint can find it immediately
-            _pa_results[mrn] = data
-            now = datetime.now(UTC)
-            pa = PARequest(
-                mrn=data.get("mrn", mrn),
-                portal=Portal.COVERMYMEDS,
-                medication_or_procedure=data.get("medication_or_procedure", ""),
-                status=data.get("status", "submitted"),
-                fields_filled=data.get("fields_filled", []),
-                gaps_detected=data.get("gaps_detected", []),
-                justification_summary=data.get("justification_summary"),
-                submission_id=data.get("submission_id"),
-                gif_path=data.get("gif_path"),
-                created_at=now,
-                updated_at=now,
-            )
+            _pa_results[mrn] = normalized
+            pa = db_client.parse_pa_request_payload(data, mrn=mrn)
             await db_client.save_pa_request(pa)
             # Send Agentmail alert for PA submission
-            await _send_pa_submission_alert(mrn, data)
+            await _send_pa_submission_alert(mrn, normalized)
         except Exception:
             logger.warning("Failed to persist PA submission output for %s", mrn, exc_info=True)
     elif prefix == "status":
-        path = f"output/status_{mrn}.json"
+        path = OUTPUT_DIR / f"status_{mrn}.json"
         try:
             with open(path) as f:
                 data = json.load(f)

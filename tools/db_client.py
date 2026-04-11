@@ -4,9 +4,10 @@ import json
 import logging
 from datetime import datetime, UTC
 from pathlib import Path
+from typing import Any
 
 from server.services.convex_client import convex_client
-from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate
+from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +24,106 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat() if dt.tzinfo else dt.replace(tzinfo=UTC).isoformat()
 
 
+def _convex_ms(dt: datetime) -> int:
+    aware = dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    return int(aware.timestamp() * 1000)
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(data, f, indent=2, default=str)
+
+
+def _parse_datetime(value: Any, *, default: datetime | None = None) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+    if isinstance(value, (int, float)):
+        timestamp = float(value)
+        if timestamp > 1_000_000_000_000:
+            timestamp /= 1000
+        return datetime.fromtimestamp(timestamp, tz=UTC)
+
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            pass
+
+    return default or datetime.now(UTC)
+
+
+def _coerce_str_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
+def _coerce_status(value: Any) -> PAStatusEnum:
+    try:
+        return value if isinstance(value, PAStatusEnum) else PAStatusEnum(str(value or PAStatusEnum.PENDING.value))
+    except ValueError:
+        return PAStatusEnum.PENDING
+
+
+def _coerce_portal(value: Any) -> Portal:
+    try:
+        return value if isinstance(value, Portal) else Portal(str(value or Portal.COVERMYMEDS.value))
+    except ValueError:
+        return Portal.COVERMYMEDS
+
+
+def pa_request_artifact_path(mrn: str) -> Path:
+    return OUTPUT_DIR / f"pa_submission_{mrn}.json"
+
+
+def write_pa_request_output(request: PARequest) -> Path:
+    output_file = pa_request_artifact_path(request.mrn)
+    _write_json(output_file, request.model_dump(mode="json"))
+    return output_file
+
+
+def parse_pa_request_payload(
+    data: dict[str, Any],
+    *,
+    mrn: str | None = None,
+) -> PARequest:
+    request_mrn = str(data.get("mrn") or mrn or "")
+    request_id = data.get("id") or data.get("_id")
+    created_at = _parse_datetime(
+        data.get("created_at") or data.get("createdAt") or data.get("_creationTime")
+    )
+    updated_at = _parse_datetime(
+        data.get("updated_at") or data.get("updatedAt"),
+        default=created_at,
+    )
+
+    return PARequest(
+        id=str(request_id) if request_id is not None else None,
+        mrn=request_mrn,
+        portal=_coerce_portal(data.get("portal")),
+        medication_or_procedure=str(
+            data.get("medication_or_procedure") or data.get("medicationOrProcedure") or ""
+        ),
+        status=_coerce_status(data.get("status")),
+        fields_filled=_coerce_str_list(data.get("fields_filled") or data.get("fieldsFilled")),
+        gaps_detected=_coerce_str_list(data.get("gaps_detected") or data.get("gapsDetected")),
+        justification_summary=data.get("justification_summary") or data.get("justificationSummary"),
+        submission_id=data.get("submission_id") or data.get("submissionId"),
+        gif_path=data.get("gif_path") or data.get("gifPath"),
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+
+def normalize_pa_request_payload(
+    data: dict[str, Any],
+    *,
+    mrn: str | None = None,
+) -> dict[str, Any]:
+    return parse_pa_request_payload(data, mrn=mrn).model_dump(mode="json")
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +145,7 @@ async def save_eligibility_result(result: EligibilityResult) -> bool:
                 "payer": result.payer,
                 "coverageActive": result.coverage_active,
                 "paRequired": result.pa_required,
-                "checkedAt": _iso(result.checked_at),
+                "checkedAt": _convex_ms(result.checked_at),
             }
             if result.copay is not None:
                 args["copay"] = result.copay
@@ -96,9 +193,7 @@ async def save_eligibility_result(result: EligibilityResult) -> bool:
 
 async def save_pa_request(request: PARequest) -> bool:
     """Persist PA request to Convex and/or local JSON."""
-    output_file = OUTPUT_DIR / f"pa_submission_{request.mrn}.json"
-    data = request.model_dump(mode="json")
-    _write_json(output_file, data)
+    write_pa_request_output(request)
 
     if convex_client.enabled:
         try:
@@ -109,8 +204,8 @@ async def save_pa_request(request: PARequest) -> bool:
                 "status": request.status.value,
                 "fieldsFilled": request.fields_filled,
                 "gapsDetected": request.gaps_detected,
-                "createdAt": _iso(request.created_at),
-                "updatedAt": _iso(request.updated_at),
+                "createdAt": _convex_ms(request.created_at),
+                "updatedAt": _convex_ms(request.updated_at),
             }
             if request.justification_summary is not None:
                 args["justificationSummary"] = request.justification_summary
@@ -139,12 +234,12 @@ async def save_pa_request(request: PARequest) -> bool:
 
 async def save_status_update(update: PAStatusUpdate) -> bool:
     """Persist a status update by merging into the existing PA request file."""
-    output_file = OUTPUT_DIR / f"pa_submission_{update.mrn}.json"
+    output_file = pa_request_artifact_path(update.mrn)
 
     existing: dict = {}
     if output_file.exists():
         with open(output_file) as f:
-            existing = json.load(f)
+            existing = normalize_pa_request_payload(json.load(f), mrn=update.mrn)
 
     existing.update(
         {
@@ -167,13 +262,9 @@ async def save_status_update(update: PAStatusUpdate) -> bool:
                 "mrn": update.mrn,
                 "portal": update.portal.value,
                 "status": update.status.value,
-                "checkedAt": _iso(update.checked_at),
+                "updatedAt": _convex_ms(update.checked_at),
             }
-            if update.notes:
-                args["notes"] = update.notes
-            if update.denial_reason:
-                args["denialReason"] = update.denial_reason
-            await convex_client.mutation("paRequests:updateStatus", args)
+            await convex_client.mutation("paRequests:updateStatusByMrnPortal", args)
         except Exception:
             logger.warning("Failed to persist status update to Convex", exc_info=True)
 
@@ -190,7 +281,7 @@ async def ensure_pa_request_entry(mrn: str, payer: str = "") -> bool:
     if not convex_client.enabled:
         return True
     try:
-        now = _iso(datetime.now(UTC))
+        now = _convex_ms(datetime.now(UTC))
         await convex_client.mutation(
             "paRequests:upsertByMrnPortal",
             {

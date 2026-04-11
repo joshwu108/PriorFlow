@@ -148,17 +148,34 @@ Copy `../.env.example` to `../.env` and fill in values. See [`docs/environment-v
 
 ## PA Status Values
 
-The frontend `PAStatus` TypeScript type includes UI-only intermediate states that the Python backend does not write directly:
+The frontend keeps the persisted backend status contract separate from UI display status:
+
+- `BackendPAStatus` models values written by Python and Convex.
+- `PAStatus` models the UI-facing states rendered by React.
+
+The adapter in `src/lib/api.ts` maps backend `submitted` to the UI display state `submitting`.
+
+### BackendPAStatus
 
 | Value | Source | Meaning |
 |---|---|---|
 | `pending` | Backend | Queued, not yet started |
-| `checking_eligibility` | Frontend only | In-progress display state |
-| `generating_request` | Frontend only | In-progress display state |
-| `submitting` | Frontend only | In-progress display state |
-| `submitted` | Backend | Successfully submitted to payer |
+| `submitted` | Backend | Successfully submitted by the backend workflow |
 | `approved` | Backend | PA approved |
 | `denied` | Backend | PA denied |
 | `more_info_needed` | Backend | Payer requests additional documentation |
+| `cancelled` | Backend | Request cancelled |
+
+### PAStatus
+
+| Value | Source | Meaning |
+|---|---|---|
+| `pending` | UI | Queued, not yet started |
+| `checking_eligibility` | Frontend only | In-progress display state |
+| `generating_request` | Frontend only | In-progress display state |
+| `submitting` | Frontend only | In-progress display state |
+| `approved` | UI | PA approved |
+| `denied` | UI | PA denied |
+| `more_info_needed` | UI | Payer requests additional documentation |
 
 See [`specs/02-domain-and-persistence.md`](../specs/02-domain-and-persistence.md) for the full backend enum definition.
