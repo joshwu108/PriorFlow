@@ -54,6 +54,15 @@ PAWorkflow {
     current_status: "pending" | "approved" | "denied" | "info_requested"
     last_checked: timestamp
     denial_reason?: string
+    denial_category?: "insufficient_documentation" | "not_medically_necessary" | 
+                       "prior_therapy_not_documented" | "wrong_diagnosis_code" | "other"
+  }
+  appeal_result?: {         // Output of Appeal Agent (post-denial)
+    appeal_submitted: boolean
+    appeal_type: "reconsideration" | "peer_to_peer" | "external_review"
+    appeal_letter_ref: string    // S3 key for generated appeal letter PDF
+    appeal_status: "pending" | "approved" | "upheld_denial"
+    escalation_required: boolean
   }
   timestamps: { created, updated, completed }
   audit_log: { agent, action, timestamp, screenshot_ref }[]
@@ -88,6 +97,27 @@ Each agent execution is provisioned as an isolated Daytona sandbox via the Dayto
 3. **Teardown:** On task completion (success or failure), the agent writes its output to Convex, then the orchestrator calls `daytona.delete()` to destroy the sandbox. No sandbox persists beyond its task lifecycle — eliminating resource leaks and ensuring clean state for every execution.
 4. **Pool Management:** A FastAPI background task maintains a warm pool of 3 pre-provisioned (but idle) sandboxes to minimize cold-start latency (~2–4s). When a sandbox is consumed, the pool manager asynchronously provisions a replacement. Under burst load, overflow requests queue in a Redis-backed FIFO with a configurable max depth (default: 20); requests exceeding the queue depth return a "capacity exceeded" status to the frontend for user retry.
 
+### Denial Response & Appeal Automation
+The PA lifecycle does not end at submission — denial management is where the majority of recovered revenue is won or lost. PriorFlow's Status Monitor Agent (Agent 3) does not merely poll for status; when a denial is detected, it triggers a structured denial triage and response pipeline:
+
+**Step 1 — Denial Classification:** The denial reason text (scraped from the portal status page or parsed from an Agentmail-delivered explanation) is classified into one of five categories using a lightweight LLM prompt:
+- `insufficient_documentation` — the payer received the submission but requires additional clinical evidence
+- `not_medically_necessary` — the payer's auto-adjudication engine rejected the procedure as not meeting medical necessity criteria
+- `prior_therapy_not_documented` — step therapy requirements were not satisfied in the submitted justification
+- `wrong_diagnosis_code` — an ICD-10 mismatch between the submitted code and the payer's covered-procedure crosswalk
+- `other` — free-text denial for escalation to manual review
+
+**Step 2 — Automated Remediation Routing by Category:**
+- **`insufficient_documentation`:** The Appeal Agent re-queries the patient's EMR for any documents referenced in the payer's denial notice (e.g., "lab results from within 90 days") and re-submits the PA with the additional documentation attached. This covers an estimated 40–50% of denials without a formal appeal.
+- **`not_medically_necessary`:** The Appeal Agent generates a formal reconsideration letter using the HPSE rule graph — this time performing an adversarial traversal: "which criterion did the payer claim the patient fails, and what evidence in the EMR directly contradicts that claim?" The generated letter cites specific clinical values, references the payer's own policy document (section and paragraph), and includes supporting peer-reviewed literature. This is the highest-value use case for HPSE in the post-denial path.
+- **`prior_therapy_not_documented`:** The Appeal Agent extracts step-therapy history from the patient's medication records and medication administration records (MAR), generates an addendum documenting prior treatment failures with dates and outcomes, and re-submits.
+- **`wrong_diagnosis_code`:** The Appeal Agent flags this for HITL — the incorrect code requires a clinician to confirm the diagnosis before re-submission to avoid fraud risk. The Agentmail notification includes the submitted code vs. the payer's expected code with a single-click correction interface.
+- **`other`:** Escalated directly to HITL with full denial text and a peer-to-peer review request template pre-filled.
+
+**Step 3 — Peer-to-Peer Review Scheduling (Post-Hackathon):** For denials upheld after reconsideration, PriorFlow generates a peer-to-peer review request — a structured letter addressed to the payer's medical director, co-signed by the treating physician, summarizing the clinical case and citing published clinical guidelines (NCCN, ASCO) for oncology cases. This step requires physician sign-off and is presented as a one-click approval in the HITL interface.
+
+**Impact:** According to MGMA data, 75% of denied PAs are ultimately approved on appeal when clinicians follow up — but 65% of clinics abandon the appeal due to administrative burden. PriorFlow's denial automation eliminates that burden, capturing the denied-but-recoverable 75% × 65% = ~49% of currently abandoned denials as additional approved PAs. At scale, this effectively increases PriorFlow's net approval contribution per workflow substantially beyond the first-pass rate.
+
 ## 4. Innovation
 Most healthcare AI startups focus solely on predictive analytics or document parsing (OCR). PriorFlow fundamentally shifts the paradigm by introducing **agentic RPA**. Instead of building fragile CSS-selector based web scrapers, we deploy vision-language models capable of visual semantic understanding, meaning the agent can adapt when CoverMyMeds updates its UI. We are bringing actual "actionable" AI into the healthcare revenue cycle.
 
@@ -102,13 +132,52 @@ Beyond applying existing vision-language frameworks to a new domain, PriorFlow i
 
 1. **Structural Parsing:** The raw policy PDF is analyzed for hierarchical heading structure (e.g., "Section 4: Coverage Criteria → 4.1: Initial Authorization → 4.1.a: Required Clinical Evidence"). Rather than treating the document as flat text, HPSE preserves the parent-child relationship between sections, capturing that "Lab results showing PD-L1 ≥1%" is a *child requirement* of "Initial Authorization for pembrolizumab," not a standalone criterion.
 2. **Conditional Rule Graph — Edge Extraction Algorithm:** Extracted criteria are structured as a directed graph of conditional rules rather than a flat list: `IF diagnosis IN [C50.x] AND procedure = J9271 AND pd_l1_expression >= 1% AND prior_therapy_failure = true THEN pa_likely_approved`. The hardest part of HPSE — and the most technically original — is the extraction of *edges* (conditional dependencies) from prose policy text. We use a two-pass approach:
-   - **Pass 1 — Cue Phrase Detection:** An LLM prompt scans each criterion sentence for a predefined taxonomy of conditional cue phrases: `"only if"`, `"in addition to"`, `"following failure of"`, `"unless"`, `"except when"`, `"when accompanied by"`, `"prior to"`, `"after"`, `"requires prior authorization when"`. Each detected phrase is classified by edge type: AND-conjunction (both criteria required), OR-disjunction (either satisfies), sequence (B only after A), exclusion (B disqualified if A). The output is a structured tuple: `{source_criterion, edge_type, target_criterion, cue_phrase_evidence}`.
+   - **Pass 1 — Cue Phrase Detection (with negation handling):** An LLM prompt scans each criterion sentence for a predefined taxonomy of conditional cue phrases: `"only if"`, `"in addition to"`, `"following failure of"`, `"unless"`, `"except when"`, `"when accompanied by"`, `"prior to"`, `"after"`, `"requires prior authorization when"`. Critically, the taxonomy also handles **negation patterns** — a common source of incorrect rule graph construction if missed: `"does not require authorization if"`, `"authorization is not required when"`, `"no prior authorization needed for"`, `"exempt from PA requirements when"`, `"waived if"`. Negation cue phrases produce **exclusion edges** (the criterion is *not* required if the negation condition is met) rather than requirement edges. A separate `negated: boolean` flag is attached to each extracted criterion node — if `negated: true`, the Form Filler Agent's traversal logic inverts the criterion: instead of "patient must satisfy X," it checks "is the negation condition met, making X irrelevant?" Missed negations would produce the opposite error of missed conjunctions: over-documenting criteria the patient doesn't actually need to satisfy, wasting justification space and potentially confusing the payer's reviewer. Each detected phrase is classified by edge type: AND-conjunction (both criteria required), OR-disjunction (either satisfies), sequence (B only after A), exclusion (B disqualified if A). The output is a structured tuple: `{source_criterion, edge_type, target_criterion, cue_phrase_evidence, negated}`.
    - **Pass 2 — Graph Assembly & Conflict Resolution:** Extracted tuples are assembled into a directed graph where nodes are criterion objects and edges are the typed conditional relationships. Conflicting edges (e.g., two cue phrases that imply both AND and OR for the same node pair) are flagged for human review and default to the more conservative interpretation (AND) to avoid generating non-compliant justifications. The final graph is serialized as a JSON adjacency list and stored in Supermemory under the `(payer, procedure_code, policy_version_hash)` key.
    
    This graph representation enables the Form Filler Agent to reason over *which specific criteria the patient satisfies or fails* rather than generating a generic justification — producing targeted, criteria-addressing narratives.
 3. **Cross-Payer Schema Normalization:** Despite each payer using different document formats and terminology, HPSE normalizes extracted rules into a common schema (`{criterion_type, clinical_evidence_required, threshold, documentation_format}`), enabling cross-payer comparison and the identification of payer-specific outlier requirements that are most likely to cause denials.
 
 This structured extraction is what makes the clinical reasoning engine fundamentally more capable than prompting a general LLM with raw policy text — it transforms unstructured policy prose into a queryable knowledge graph that the agent reasons over during form filling.
+
+### Clinical Justification Prompt Engineering
+The Form Filler Agent's clinical justification generation is the highest-stakes LLM call in the pipeline — it directly determines first-pass approval rate. Rather than a free-form "generate a justification" prompt, PriorFlow uses a structured three-section prompt that injects the HPSE rule graph explicitly:
+
+```
+SYSTEM:
+You are a clinical documentation specialist generating a prior authorization justification 
+for submission to {payer_name}. Your justification MUST address every criterion in the 
+policy rule graph provided. For each criterion, state whether the patient satisfies it 
+and cite the specific clinical evidence. Do not add clinical claims not supported by 
+the provided EMR data. Output format: structured JSON with fields 
+{criterion_id, satisfied: bool, evidence_cited, justification_sentence}.
+
+POLICY RULE GRAPH (extracted via HPSE, version {policy_version_hash}):
+{hpse_graph_json}
+-- This is a directed graph. Traverse from root node to leaf nodes in topological order.
+-- For each node, the patient must satisfy the criterion OR the edge condition must 
+   route to an alternative path. Flag any node where patient data is insufficient.
+
+PATIENT CLINICAL DATA (PHI — do not reproduce verbatim in output):
+Diagnosis: {icd10_codes_with_descriptions}
+Procedure requested: {cpt_code} — {procedure_description}
+Clinical notes summary: {notes_summary_under_500_tokens}
+Relevant lab values: {structured_lab_results}
+Prior treatment history: {medication_history_relevant_to_step_therapy}
+Provider attestation: {provider_npi} attests medical necessity.
+
+TASK:
+1. Traverse the policy rule graph node by node.
+2. For each criterion node, assess whether the patient's data satisfies it.
+3. Output a JSON array of criterion assessments.
+4. Then generate a single cohesive justification paragraph (max 300 words) that 
+   addresses all satisfied criteria affirmatively and pre-empts any borderline 
+   criteria with supporting evidence.
+5. Flag any criterion where patient data is absent or ambiguous — these become 
+   HITL review items with confidence score < 0.8.
+```
+
+This prompt structure enforces two properties that generic prompts do not: (1) **criterion completeness** — every HPSE node is explicitly addressed, preventing the model from generating a generic narrative that omits the specific criteria the payer will check; (2) **evidence grounding** — the instruction to cite specific clinical values prevents hallucinated clinical details that would constitute fraudulent documentation. The structured JSON output is validated against the HPSE graph's node list before the prose paragraph is accepted — any criterion node without a corresponding assessment entry triggers an automatic retry.
 
 ### Proprietary Training Signals & Clinical Reasoning Evolution
 While the initial system uses vanilla Claude prompts with payer policy context, PriorFlow's architecture is designed to generate proprietary training signal that compounds over time:
@@ -163,6 +232,24 @@ The `audit_log` field on each PAWorkflow document is an append-only array that g
 3. **Cold Storage (30+ days):** Archive entries older than 30 days are exported to an S3-compatible object store as NDJSON files for long-term HIPAA-compliant retention (minimum 6 years per federal requirements), and purged from Convex to keep storage costs bounded.
 
 This ensures the active workflow document stays lightweight (<50KB) regardless of workflow duration, while maintaining full audit trail accessibility for compliance reviews.
+
+### Multi-Tenancy Data Isolation
+In a SaaS model serving multiple clinics, PHI from one clinic must be provably inaccessible to any other clinic's users or processes. PriorFlow enforces tenant isolation at every layer of the stack:
+
+**Convex (PA Workflow Documents):**
+Every `PAWorkflow` document carries a `clinic_id: string` field set at creation time from the authenticated API key's tenant scope. All Convex queries and mutations are wrapped in a `withTenantScope(clinic_id)` helper that injects a mandatory `.filter(q => q.eq(q.field("clinic_id"), ctx.clinic_id))` predicate — making a cross-tenant read a compile-time error rather than a runtime permission check. Convex's row-level access rules enforce this at the database layer as a secondary guard. No query in the codebase can retrieve a `PAWorkflow` without a `clinic_id` filter; this invariant is enforced by code review and a lint rule that fails CI if a Convex query function omits the tenant filter.
+
+**Redis (Workflow Queue):**
+The Redis FIFO queue key is namespaced per tenant: `queue:{clinic_id}:pending`. A workflow submitted by Clinic A is enqueued as `queue:clinic_a:pending` and can only be dequeued by an orchestrator process that authenticated with `clinic_a`'s credentials. The overflow depth limit (default: 20) is enforced per-tenant queue, not globally — preventing a high-volume clinic from starving another clinic's queue.
+
+**Supermemory (Policy Cache):**
+Policy documents are not PHI (they are payer public documents), so the Supermemory cache is shared across tenants for the same `(payer, procedure_code, policy_version_hash)` key. This is intentional — it means all clinics benefit from a cache warm-up by the first clinic to submit a given payer/procedure combination. Outcome-labeled fine-tuning data, however, is tenant-scoped and stored in a separate Convex collection (`WorkflowOutcomes`) with `clinic_id` isolation identical to the workflow documents.
+
+**Daytona Sandboxes:**
+Each sandbox is labeled with the `clinic_id` it serves. The FastAPI orchestrator enforces that the sandbox teardown call uses the `workflow_id` → `clinic_id` mapping verified at job creation — preventing a theoretical TOCTOU attack where a malicious client substitutes a different `workflow_id` in the teardown request.
+
+**API Authentication:**
+Each API key is scoped to exactly one `clinic_id`. Key validation at the FastAPI layer extracts `clinic_id` from the key's JWT payload (signed with a per-tenant secret) and injects it into the request context. There is no admin key that can read across tenants — cross-tenant access requires a separate super-admin authentication path with explicit audit logging, used only for support purposes.
 
 ### Daytona-to-Kubernetes Transition Threshold
 The Daytona sandbox pool model is well-suited for the hackathon demo and early production use (up to ~50–100 concurrent workflows), where per-workflow provisioning overhead (~2–4s cold start with warm pool, negligible with pre-provisioned slots) is acceptable and strong sandbox isolation justifies the per-workflow resource cost. However, at **1,000+ concurrent workflows**, the per-workflow Daytona provisioning overhead becomes a throughput bottleneck: even a 2-second provisioning latency at 1,000 concurrent new workflow starts represents 33 minutes of cumulative blocked time per minute of peak load. The transition trigger to managed container orchestration is therefore:
@@ -336,6 +423,26 @@ Returning to Maria's case (§1): her 8-day PA delay for Keytruda is not an outli
 - **First-Pass Approval Rate:** By pre-validating clinical documentation against cached payer policy rules before submission, PriorFlow targets a **>85% first-pass approval rate** vs. the industry average of ~60%, reducing costly resubmissions and appeals.
 - **Cost per PA:** At scale, PriorFlow reduces the per-PA cost from an estimated $11 (human labor + overhead) to under $2 (LLM API costs + compute), representing an **80%+ cost reduction** per submission.
 
+### Unit Economics: The $2/PA Cost Breakdown
+The $2/PA cost claim is grounded in the following per-workflow cost model (at steady-state production, not hackathon scale):
+
+| Cost Component | Per-Workflow Estimate | Basis |
+|---|---|---|
+| **Claude API — Agent 1 (Eligibility)** | ~$0.03 | ~2K input tokens + ~500 output tokens at Claude Sonnet pricing (~$3/MTok input, $15/MTok output) |
+| **Claude API — Agent 2 (Form Fill, ~20 fields)** | ~$0.18 | ~8K input tokens (form screenshots + policy context + EMR data) + ~2K output tokens per workflow; 20 fields × ~500 token average prompt |
+| **Claude API — HPSE extraction (amortized)** | ~$0.004 | ~15K tokens for full policy extraction (one-time cost); amortized over 250 workflows per TTL period (7 days × ~35 workflows/day) |
+| **Claude API — Clinical justification generation** | ~$0.04 | ~3K input (HPSE graph + EMR summary + system prompt) + ~600 output tokens |
+| **Claude API — Agent 3 (Status polling, avg 5 polls)** | ~$0.02 | ~1K tokens per poll × 5 polls average to resolution |
+| **Compute — Daytona sandbox (3 phases × ~5 min each)** | ~$0.15 | ~15 minutes total sandbox runtime; Daytona pricing ~$0.01/min for browser-capable sandbox |
+| **Convex storage + reads/writes** | ~$0.008 | ~50 mutations + 20 queries per workflow; Convex pricing at scale |
+| **Redis queue ops** | ~$0.001 | Negligible at per-workflow scale |
+| **S3 storage (screenshots + audit logs)** | ~$0.003 | ~3 screenshots × ~200KB each + NDJSON audit log ~50KB; amortized S3 cost |
+| **Agentmail notification (2 messages avg)** | ~$0.002 | Agentmail per-message pricing |
+| **Supermemory reads (2–3 cache lookups)** | ~$0.005 | Supermemory per-query pricing at production tier |
+| **TOTAL** | **~$0.44/PA** | At current API pricing with no volume discounts |
+
+At **production scale** (500K+ PAs/month), volume discounts on Claude API (enterprise tier: ~40% reduction), Daytona compute (reserved capacity pricing), and infrastructure consolidation reduce the blended cost to **~$0.25–0.35/PA in direct costs**. Adding 5× overhead for infrastructure, support, and tooling yields a fully-loaded cost of **~$1.50–2.00/PA** — validating the $2 figure. At the Tier 1 self-serve price of $5–8/PA, gross margin is **60–75%**, which funds R&D for fine-tuning and portal expansion. The $2 figure also provides a 2.5× buffer before the unit economics invert at the $5 price floor, creating pricing resilience against LLM API cost volatility.
+
 ### Addressable Volume: CoverMyMeds-Specific TAM
 CoverMyMeds processes approximately **30 million prior authorization transactions per year** across its network of 950K+ providers, 75%+ of US pharmacies, and most major PBMs. Even capturing 1% of CoverMyMeds' annual PA volume would represent **300,000 automated PA submissions per year** — at a projected $9 cost savings per PA (from $11 manual to $2 automated), this translates to **$2.7M in annual value delivered** to providers. At 5% penetration of CoverMyMeds volume (1.5M PAs/year), the annualized value reaches $13.5M — establishing PriorFlow as a meaningful player in the PA automation market from a single portal integration before expanding to eviCore, Availity, and SureScripts.
 
@@ -402,6 +509,26 @@ To prevent silent drift between parallel workstreams — the most common cause o
 
 Each sync follows a strict format: (1) each member states their last 4 hours output in one sentence, (2) blockers are surfaced and assigned, (3) next 4-hour goal is confirmed. Syncs are kept to exactly 15 minutes — if a discussion requires more time, it is pulled into a separate breakout between the two involved parties.
 
+### Testing Strategy
+The hackathon build is not production code, but quality assurance is non-negotiable in a healthcare context where errors have clinical consequences. PriorFlow's test strategy operates at three levels:
+
+**Level 1 — Unit Tests (written during build, hours 4–18):**
+- `phi_redact()` function: assertions that fixture patient names, DOBs, member IDs, and SSN patterns are fully redacted from output strings. These tests are written first (TDD) before the function is used anywhere.
+- Confidence score composite calculation: parametric tests verifying that the 0.5/0.3/0.2 weighted formula produces expected outputs for known input combinations, including edge cases (all signals = 1.0, all signals = 0.0, mixed).
+- HPSE cue phrase detection: unit tests against 10 manually labeled policy sentences (5 with conditional edges, 5 without), verifying correct edge type classification.
+- Convex tenant isolation: mock tests asserting that queries without a `clinic_id` filter throw a compile-time error via the lint rule.
+
+**Level 2 — Integration Tests (run at hours 14 and 20):**
+- End-to-end agent pipeline against mock CoverMyMeds portal (a lightweight Express server that serves static HTML mimicking the CoverMyMeds form layout): Maria's mock EMR JSON → Agent 1 → Agent 2 → submission confirmation. Validates field fill accuracy, confidence score distribution, and audit log completeness.
+- Denial triage: synthetic denial response injected at the Convex `monitor_result` layer, validating that the correct remediation path is triggered for each of the 5 denial categories.
+- HITL escalation path: forced confidence score below 0.8 on a specific field, validating that the Agentmail notification fires with `action_required: true` and the correct `dashboard_link`.
+
+**Level 3 — Live Sandbox Validation (hours 20–22):**
+- Full end-to-end run on the real CoverMyMeds test portal using Maria's mock data. Validates bot detection bypass, actual form field rendering, and real submission confirmation.
+- Pass criteria: submission confirmation screenshot captured, `form_fill_result.submission_id` populated in Convex, Agentmail notification received, Laminar trace shows zero PHI in `input_preview` or `output_preview` fields.
+
+**Regression Baseline:** The hours 20–22 live sandbox run constitutes the regression baseline for post-hackathon development. Any subsequent code change that causes a failure in this run is a regression — the CI pipeline will include a replay of this test scenario against the mock CoverMyMeds portal as a gate on all future pull requests.
+
 ### Buffer & Contingency
 - 2-hour buffer built into hours 20–22 for integration debugging.
 - If Status Monitor Agent is not complete by hour 20, it is cut — demo uses Tier 2 fallback with mock status polling.
@@ -417,12 +544,37 @@ Each sync follows a strict format: (1) each member states their last 4 hours out
   **Mitigation:** Implemented resilient retry logic, asynchronous status polling, and exponential backoff within the Status Monitor agent. After 5 consecutive timeouts, the workflow is paused and the clinician is notified via Agentmail with a "manual intervention suggested" flag.
 - **Risk:** LLM context window overflow on long payer policy documents.
   **Mitigation:** Chunked summarization pipeline — raw policy PDFs are split by heading, each section summarized to extract PA-relevant rules, and distilled results cached in Supermemory as structured JSON (<2K tokens). Clinical records exceeding token limits are similarly triaged: diagnosis codes and primary clinical notes are prioritized, with supplementary records available on-demand via a secondary retrieval call.
+- **Risk:** Partial form-fill state loss on mid-submission browser crash or network drop — the Form Filler Agent may crash after filling 20 of 25 fields but before clicking "Submit to Payer." Re-starting the agent from scratch would risk submitting a duplicate PA, while abandoning leaves an incomplete draft in the payer's portal that could confuse medical reviewers or create ghost submissions.
+  **Mitigation:** The Form Filler Agent implements **checkpoint-based form state persistence**: after every successfully filled field, the agent writes an incremental checkpoint to Convex: `{ workflow_id, field_name, value, confidence, dom_selector_path, filled_at: timestamp }`. On restart after a crash, the agent reads the checkpoint log, re-navigates to the CoverMyMeds form, and uses the `dom_selector_path` values to verify which fields are already populated (by reading their current DOM values and comparing to checkpoints) before resuming from the first unfilled field. This idempotent approach prevents duplicate field entries. Before the final submit click, the agent performs a full-form audit — verifying every checkpoint-recorded field still contains its expected value (detecting session timeouts or portal auto-clear events) before proceeding. If any field was cleared (e.g., the portal session expired mid-fill), the agent re-fills those specific fields and re-runs the HITL confidence check before submitting.
+
 - **Risk:** Claude returns malformed or incomplete form-fill actions.
   **Mitigation:** Strict output schema validation on every agent action. On malformed output, the agent retries with re-injected field context and a tighter schema prompt. After 3 consecutive failures, the workflow escalates to HITL review with the partial form state preserved for manual completion.
 - **Risk:** Supermemory cache staleness — payer policy documents change without notice, and stale cached rules could silently generate incorrect clinical justifications, leading to preventable denials.
   **Mitigation:** Dual invalidation strategy (see §6 Supermemory Cache Invalidation): TTL-based expiry (7-day default) forces periodic re-extraction; outcome-driven invalidation triggers immediate cache refresh when a denial cites outdated policy criteria. Post-hackathon, a proactive change-detection job (daily PDF hash comparison) preemptively invalidates stale entries before they cause denials.
+- **Risk:** LLM model versioning drift — the system pins `claude-sonnet-4-20250514`. Anthropic periodically releases new model versions and deprecates old ones. A silent model update (or forced version sunset) can change output format, instruction-following behavior, and logprob distributions in ways that break schema validation, shift confidence score calibrations, and alter clinical justification quality — all without any code change on PriorFlow's side.
+  **Mitigation:** Three-layer model versioning strategy: (1) **Explicit version pinning** — all Claude API calls specify the exact model version string; no `claude-sonnet-latest` aliases anywhere in the codebase. This prevents unintentional model drift from Anthropic-side updates. (2) **Regression test suite as the canary** — the Level 2 integration tests (see §10 Testing Strategy) are run against any candidate new model version before upgrading the pinned version in code. The pass criteria include: all 10 HPSE cue phrase detection unit tests pass, confidence score distribution on Maria's test workflow is within ±0.05 of baseline, and the clinical justification JSON output validates against the schema. (3) **Gradual rollout** — when upgrading model versions in production, the new version is initially deployed for 10% of workflows (via a feature flag in the FastAPI orchestrator), with Laminar's per-span `model` field used to segment approval rate metrics by model version. The rollout proceeds to 100% only if the new version shows ≥ baseline first-pass approval rate over 100+ test workflows. Anthropic deprecation notices (typically 6-month runway) trigger an immediate upgrade sprint under this protocol.
+
 - **Risk:** PHI exposure via Laminar observability traces — the Laminar trace schema captures `input_preview` and `output_preview` fields from every LLM span, which could inadvertently include patient names, member IDs, diagnosis codes, or clinical notes if not actively filtered before ingestion.
   **Mitigation:** PHI redaction is implemented as an **active preprocessing pipeline step**, not a schema label. Before any string is written to `input_preview` or `output_preview`, it passes through a dedicated `phi_redact()` utility function that applies two layers of sanitization: (1) regex-based pattern matching for high-confidence PHI tokens (dates in MM/DD/YYYY and ISO-8601 formats, US phone numbers, SSNs, NPI numbers, member ID patterns, and names extracted from the patient demographic object), and (2) a fast heuristic scan that replaces any token found in the current workflow's `patient_data.demographics` object (name, DOB, member_id, group_number) with a `[REDACTED]` placeholder. The redacted preview is what gets sent to Laminar — the full unredacted prompt and response are stored only in Convex (encrypted at rest, access-controlled) and are never transmitted to third-party observability infrastructure. This is validated in the test suite with a specific assertion that no fixture patient name ("Maria Santos") or member ID ("UHC-9928374") appears in any Laminar span payload.
+- **Risk:** Third-party vendor HIPAA BAA coverage — PriorFlow routes data through Convex, Laminar, Supermemory, Agentmail, Redis, and Daytona. Without a Business Associate Agreement (BAA) from each vendor that touches PHI, using them in a HIPAA-covered context is a compliance violation.
+  **Mitigation:** PriorFlow's vendor PHI architecture is designed so that **only BAA-capable vendors ever touch raw PHI**, and all other vendors receive either zero PHI or PHI-redacted data only:
+  
+  | Vendor | PHI Contact? | BAA Path | Notes |
+  |---|---|---|---|
+  | **Convex** | Yes (encrypted workflow docs with patient data) | Convex offers BAAs on paid plans; required pre-production | Primary PHI store — encrypted at rest, tenant-isolated |
+  | **AWS S3** (audit archive) | Yes (NDJSON audit logs) | AWS BAA covered under AWS standard HIPAA addendum | Industry standard, signed as part of AWS account setup |
+  | **Laminar** | No — PHI-redacted previews only | BAA not required by architecture | `phi_redact()` ensures zero PHI reaches Laminar (see Risk §11) |
+  | **Supermemory** | No — payer policy docs only (public documents, not PHI) | BAA not required by architecture | Policy cache contains no patient data |
+  | **Agentmail** | Minimal — patient name + submission ID in notification subject | BAA required; Agentmail BAA to be secured pre-production | Notification body limited to minimal identifiers; full PHI never included |
+  | **Redis** | Queue metadata only (workflow_id, clinic_id, status) — no clinical data | BAA not required by architecture if queue payloads contain no PHI | Queue entries contain workflow routing info, not patient clinical data |
+  | **Daytona** | No — sandboxes receive Convex webhook URLs and session cookies only; patient data is fetched from Convex by the agent code, never stored in the sandbox itself | BAA not required by architecture | Sandbox ephemeral; no PHI at rest |
+  | **Anthropic (Claude API)** | Prompt text contains PHI during justification generation | Anthropic offers a HIPAA BAA for API customers under zero-data-retention mode; required pre-production | API calls use `system_fingerprint` opt-out to prevent training data inclusion |
+
+  For the hackathon, all patient data is mock/synthetic — no real PHI is involved, so no BAA is legally required during the build. The BAA procurement path for each applicable vendor is documented here as the production readiness checklist.
+
+- **Risk:** PHI exposure in screenshots — confirmation screenshots captured by the Form Filler Agent and stored as base64 blobs in the `form_fill_result.confirmation_screenshot` Convex field contain visible patient data (name, DOB, member ID, diagnosis) rendered in the portal UI.
+  **Mitigation:** Screenshots are treated as PHI assets, not debug artifacts. Storage and access controls: (1) Base64 screenshot blobs are never stored inline in the Convex document — they are uploaded to an S3 bucket with server-side encryption (SSE-S3) and replaced in the Convex document with a pre-signed URL that expires in 24 hours. (2) Pre-signed URLs are generated per-request by the FastAPI backend and require a valid `clinic_id`-scoped JWT — preventing direct public access to screenshot URLs. (3) Screenshots in the HITL review UI are rendered in an iframe with `Content-Security-Policy: sandbox` to prevent exfiltration via JavaScript. (4) Screenshots are included in the S3 → cold storage archival pipeline (see §6 Audit Log Compaction) and retained for the same HIPAA 6-year minimum as audit logs.
+
 - **Risk:** Convex service unavailability — as a third-party managed backend, a Convex outage would halt all agent state transitions, real-time frontend updates, and inter-agent communication.
   **Mitigation:** For the hackathon demo context, a lightweight local fallback is implemented: if the Convex client fails to connect or returns errors on 3 consecutive mutations, the agent automatically switches to a local SQLite-backed state store (`priorflow_fallback.db`) with the same PAWorkflow schema. The FastAPI orchestrator detects the fallback mode and serves workflow state via REST polling instead of WebSocket subscriptions. The frontend includes a `ConnectionStatus` component that displays "Live" (Convex) or "Local Mode" (SQLite fallback) so the demo can continue with graceful degradation. Post-hackathon, this would be extended to a multi-region Convex deployment or a self-hosted alternative (e.g., Supabase Realtime) for production-grade availability.
 
