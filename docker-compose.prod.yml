@@ -1,0 +1,27 @@
+# Production docker-compose — no hot-reload, no volume mounts, multi-worker backend.
+# The Dockerfile multi-stage build bundles the frontend into the backend image.
+# Usage: docker compose -f docker-compose.prod.yml up --build
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn server.main:app --host 0.0.0.0 --port 8000 --workers 4
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BACKEND_PORT: ${BACKEND_PORT:-8000}
+      FRONTEND_URL: ${FRONTEND_URL:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health'); sys.exit(0)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped

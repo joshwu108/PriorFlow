@@ -15,7 +15,7 @@ from server.services.convex_client import convex_client
 
 initialize_laminar()
 
-from server.routes import patients, eligibility, pa_requests, agents, memory, intake
+from server.routes import patients, eligibility, pa_requests, agents, memory, intake, ehr_integration
 
 app = FastAPI(
     title="PriorFlow API",
@@ -48,6 +48,7 @@ app.include_router(eligibility.router, prefix="/api/eligibility", tags=["eligibi
 app.include_router(pa_requests.router, prefix="/api/pa", tags=["pa_requests"], dependencies=_auth)
 app.include_router(agents.router, prefix="/api/agents", tags=["agents"], dependencies=_auth)
 app.include_router(memory.router, prefix="/api/memory", tags=["memory"], dependencies=_auth)
+app.include_router(ehr_integration.router, prefix="/api/v1", tags=["ehr_integration"], dependencies=_auth)
 
 
 @app.get("/api/health")

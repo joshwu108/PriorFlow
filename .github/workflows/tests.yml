@@ -89,7 +89,7 @@ jobs:
           SUPERMEMORY_API_KEY: ""
         run: |
           pip install pytest-cov
-          pytest --cov=agents --cov=tools --cov=server/services --cov-report=term-missing \
+          pytest --cov=agents --cov=tools --cov=server --cov-report=term-missing \
             tests/test_phi_redact.py \
             tests/test_confidence_score.py \
             tests/test_hpse.py \
@@ -105,7 +105,22 @@ jobs:
             tests/test_orchestrator_eligibility.py \
             tests/test_orchestrator_status_monitor.py \
             tests/test_orchestrator_wait_for_run.py \
-            tests/test_eligibility_agent.py
+            tests/test_eligibility_agent.py \
+            tests/test_api.py \
+            tests/test_base_agent.py \
+            tests/test_memory_client.py \
+            tests/test_observability.py \
+            tests/test_pa_agent.py \
+            tests/test_alert_sender.py \
+            tests/test_chart_loader.py \
+            tests/test_form_mapper.py \
+            tests/test_orchestrator_pa_submission.py \
+            tests/test_eligibility_parser.py \
+            tests/test_eligibility_runtime.py \
+            tests/test_flexpa_client.py \
+            tests/test_justification_gen.py \
+            tests/test_orchestrator_helpers.py \
+            tests/test_ehr_integration.py
 
       - name: Upload coverage report
         if: matrix.python-version == '3.12'

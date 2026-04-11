@@ -26,7 +26,7 @@ except Exception:  # noqa: BLE001
 
         return _decorator
 
-from shared.models import AgentType, Portal, AgentRun, EligibilityResult, PAStatusUpdate
+from shared.models import AgentType, Portal, AgentRun, EligibilityResult, PAStatusUpdate, WebhookEvent
 from server.observability import initialize_laminar, set_trace_metadata, set_trace_session_id
 from server.services.convex_client import convex_client
 from tools import db_client
@@ -490,6 +490,7 @@ async def _persist_run(run: AgentRun):
 async def _complete_run(run_id: str, success: bool, error: Optional[str] = None):
     completed_at = datetime.now(UTC)
     state = _run_states.get(run_id)
+    old_status = state.get("status", "started") if state else "started"
     if state:
         state["status"] = "completed" if success else "failed"
         state["completed_at"] = completed_at.isoformat()
@@ -499,6 +500,13 @@ async def _complete_run(run_id: str, success: bool, error: Optional[str] = None)
             _log_step(run_id, "Run completed successfully")
         else:
             _log_step(run_id, f"Run failed: {error or 'unknown error'}")
+
+    # Fire outbound webhook on status transition
+    new_status = "completed" if success else "failed"
+    try:
+        await _fire_webhook(run_id, old_status, new_status)
+    except Exception:
+        logger.warning("Webhook fire failed for %s", run_id, exc_info=True)
 
     if convex_client.enabled:
         try:
@@ -650,6 +658,42 @@ async def _send_status_alert(mrn: str, data: dict):
             )
     except Exception:
         logger.warning("Failed to send status alert for %s", mrn, exc_info=True)
+
+
+async def _fire_webhook(run_id: str, old_status: str, new_status: str) -> None:
+    """Fire outbound webhook if a URL is registered for this workflow.
+
+    Looks up webhook URLs registered via the EHR integration endpoint.
+    Currently delivers a single best-effort POST. Retry infrastructure
+    is planned for post-hackathon (see specs/03-api-contract.md).
+    """
+    try:
+        from server.routes.ehr_integration import get_webhook_url
+    except ImportError:
+        return
+    url = get_webhook_url(run_id)
+    if not url:
+        return
+
+    state = _run_states.get(run_id, {})
+    event = WebhookEvent(
+        workflow_id=run_id,
+        timestamp=datetime.now(UTC),
+        old_status=old_status,
+        new_status=new_status,
+        action_required=new_status in ("denied", "more_info_needed"),
+        data={"mrn": state.get("mrn", ""), "portal": state.get("portal", "")},
+    )
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(url, json=event.model_dump(mode="json"))
+            logger.info(
+                "Webhook delivered for %s → %s (status %s)",
+                run_id, url, resp.status_code,
+            )
+    except Exception:
+        logger.warning("Webhook delivery failed for %s → %s", run_id, url, exc_info=True)
 
 
 async def _write_fixture_output(mrn: str, prefix: str):
