@@ -16,9 +16,14 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agents.base import load_chart, get_sensitive_data, get_env_value
+from agents.base import (
+    load_chart,
+    get_sensitive_data,
+    get_env_value,
+    get_prescriber_email,
+)
 from agents.browser_use_client import AsyncBrowserUse
-from server.observability import initialize_laminar
+from server.observability import initialize_laminar, set_redacted_previews, set_trace_metadata
 from shared.constants import (
     COVERMYMEDS_URL,
     COVERMYMEDS_KEY_URL,
@@ -92,7 +97,26 @@ def _pick(extracted: dict[str, Any] | None, section: str, field: str, fallback: 
     return fallback
 
 
-def _build_task_prompt(mrn: str, chart: dict, extracted: dict[str, Any] | None = None) -> str:
+def _trace_demographics(chart: dict[str, Any]) -> dict[str, str]:
+    patient = chart.get("patient", {})
+    insurance = chart.get("insurance", {})
+    return {
+        "name": str(patient.get("name", "")),
+        "first_name": str(patient.get("first_name", "")),
+        "last_name": str(patient.get("last_name", "")),
+        "dob": str(patient.get("dob", "")),
+        "mrn": str(patient.get("mrn", "")),
+        "member_id": str(insurance.get("member_id", "")),
+        "group_number": str(insurance.get("rx_group", "")),
+    }
+
+
+def _build_task_prompt(
+    mrn: str,
+    chart: dict,
+    prescriber_email: str,
+    extracted: dict[str, Any] | None = None,
+) -> str:
     """Build the agent task prompt from chart data."""
     patient = chart["patient"]
     insurance = chart["insurance"]
@@ -194,13 +218,44 @@ If an interstitial "medications may be covered" page appears, click "Continue Pr
 ═══ STEP 7: SUBMIT ═══
 Click "Send To Prescriber" (NOT "Send To Plan").
   - Select "Email" method → "Continue"
-  - Enter prescriber email: abhi.pasam@gmail.com → "Send email"
+  - Enter prescriber email: {prescriber_email} → "Send email"
   - Confirm the email was sent successfully.
 
 Data provenance:
   - Prefer extracted chart fields from PDF ingestion when available.
   - Payer hint: "{payer}"
   - Missing fields from extraction: {", ".join(missing_fields) if missing_fields else "none"}
+"""
+
+
+def _build_key_task_prompt(
+    access_key: str,
+    patient_last: str,
+    dob_formatted: str,
+    prescriber_email: str,
+) -> str:
+    return f"""
+You are a prior authorization specialist. A pharmacy has initiated a PA request
+and sent a fax with an access key. Complete the PA using the key.
+
+If login is required first, use username `cmm_username` and password `cmm_password`.
+
+═══ STEP 1: ENTER ACCESS KEY ═══
+You are on the CoverMyMeds key lookup page.
+Enter the following information:
+  - Access Key: {access_key}
+  - Patient Last Name: {patient_last}
+  - Date of Birth: {dob_formatted} (format MM/DD/YYYY)
+
+Click "Find Request" or the submit button. Wait for the form to load.
+
+═══ STEP 2: REVIEW & FILL ═══
+Review what's been pre-filled by the pharmacy.
+Fill in any missing required fields using placeholder values if needed.
+
+═══ STEP 3: SUBMIT ═══
+Click "Send To Prescriber" and enter: {prescriber_email}
+Select "Email" method, confirm and send.
 """
 
 
@@ -218,22 +273,31 @@ async def fill_covermymeds_pa(mrn: str):
     Fill Caremark ePA fields → Send To Prescriber.
     """
     initialize_laminar()
-    if Laminar and Laminar.is_initialized():
-        Laminar.set_trace_metadata(
-            {
-                "component": "agent",
-                "agent_type": "pa_form_filler",
-                "portal": "covermymeds",
-            }
-        )
+    set_trace_metadata(
+        {
+            "component": "agent",
+            "agent_type": "pa_form_filler",
+            "portal": "covermymeds",
+        }
+    )
 
     # Pre-load chart data
     chart = load_chart(mrn)
+    demographics = _trace_demographics(chart)
     extracted = _load_minimax_extraction(mrn)
     sensitive = get_sensitive_data()
     if not sensitive.get("cmm_username") or not sensitive.get("cmm_password"):
         raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
-    task_prompt = _build_task_prompt(mrn, chart, extracted=extracted)
+    prescriber_email = get_prescriber_email()
+    if not prescriber_email:
+        raise RuntimeError("PRESCRIBER_EMAIL is not configured")
+    task_prompt = _build_task_prompt(
+        mrn,
+        chart,
+        prescriber_email=prescriber_email,
+        extracted=extracted,
+    )
+    set_redacted_previews(input_text=task_prompt, demographics=demographics)
 
     # Create cloud client
     client = AsyncBrowserUse(
@@ -287,6 +351,11 @@ async def fill_covermymeds_pa(mrn: str):
         # Get final result via direct API call (more reliable than complete() after stream)
         result = await client.tasks.get_task(task.id)
         print(f"✅ Task completed: {getattr(result, 'status', 'done')}")
+        set_redacted_previews(
+            input_text=task_prompt,
+            output_text=getattr(result, "output", "") or str(result),
+            demographics=demographics,
+        )
 
         # Post-process: generate justification and record submission
         submission = await _post_process(mrn, chart, result)
@@ -326,6 +395,18 @@ async def _post_process(mrn: str, chart: dict, cloud_result) -> dict:
     return await finalize_pa_submission(mrn, chart, cloud_result, logger=logger)
 
 
+@observe(
+    name="agent.pa_form_filler.key_flow",
+    span_type="TOOL",
+    tags=[
+        "component:agent",
+        "agent:pa_form_filler",
+        "portal:covermymeds",
+        "flow:key_lookup",
+    ],
+    ignore_input=True,
+    ignore_output=True,
+)
 async def fill_covermymeds_from_key(
     access_key: str, patient_last: str, patient_dob: str, mrn: str = "UNKNOWN"
 ):
@@ -341,6 +422,15 @@ async def fill_covermymeds_from_key(
         if len(dob_parts) == 3
         else patient_dob
     )
+    initialize_laminar()
+    set_trace_metadata(
+        {
+            "component": "agent",
+            "agent_type": "pa_form_filler",
+            "portal": "covermymeds",
+            "flow": "key_lookup",
+        }
+    )
 
     client = AsyncBrowserUse(
         api_key=get_env_value("BROWSER_USE_API_KEY"),
@@ -348,6 +438,22 @@ async def fill_covermymeds_from_key(
     sensitive = get_sensitive_data()
     if not sensitive.get("cmm_username") or not sensitive.get("cmm_password"):
         raise RuntimeError("CMM_USERNAME/CMM_PASSWORD are not configured")
+    prescriber_email = get_prescriber_email()
+    if not prescriber_email:
+        raise RuntimeError("PRESCRIBER_EMAIL is not configured")
+    chart = load_chart(mrn) if mrn != "UNKNOWN" else {}
+    demographics = _trace_demographics(chart) if chart else {
+        "last_name": patient_last,
+        "dob": patient_dob,
+        "mrn": mrn,
+    }
+    task_prompt = _build_key_task_prompt(
+        access_key=access_key,
+        patient_last=patient_last,
+        dob_formatted=dob_formatted,
+        prescriber_email=prescriber_email,
+    )
+    set_redacted_previews(input_text=task_prompt, demographics=demographics)
 
     session = await client.sessions.create_session(
         profile_id=CLOUD_PROFILE_ID,
@@ -359,29 +465,7 @@ async def fill_covermymeds_from_key(
         task = await client.tasks.create_task(
             session_id=session.id,
             llm=CLOUD_MODEL,
-            task=f"""
-You are a prior authorization specialist. A pharmacy has initiated a PA request
-and sent a fax with an access key. Complete the PA using the key.
-
-If login is required first, use username `cmm_username` and password `cmm_password`.
-
-═══ STEP 1: ENTER ACCESS KEY ═══
-You are on the CoverMyMeds key lookup page.
-Enter the following information:
-  - Access Key: {access_key}
-  - Patient Last Name: {patient_last}
-  - Date of Birth: {dob_formatted} (format MM/DD/YYYY)
-
-Click "Find Request" or the submit button. Wait for the form to load.
-
-═══ STEP 2: REVIEW & FILL ═══
-Review what's been pre-filled by the pharmacy.
-Fill in any missing required fields using placeholder values if needed.
-
-═══ STEP 3: SUBMIT ═══
-Click "Send To Prescriber" and enter: abhi.pasam@gmail.com
-Select "Email" method, confirm and send.
-""",
+            task=task_prompt,
             start_url=COVERMYMEDS_KEY_URL,
             allowed_domains=["*.covermymeds.com", "*.covermymeds.health"],
             sensitive_data={
@@ -403,9 +487,13 @@ Select "Email" method, confirm and send.
 
         result = await client.tasks.get_task(task.id)
         print(f"✅ Key flow completed")
+        set_redacted_previews(
+            input_text=task_prompt,
+            output_text=getattr(result, "output", "") or str(result),
+            demographics=demographics,
+        )
 
         # Post-process
-        chart = load_chart(mrn) if mrn != "UNKNOWN" else {}
         if chart:
             submission = await _post_process(mrn, chart, result)
             return submission

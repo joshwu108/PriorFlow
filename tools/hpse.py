@@ -14,8 +14,10 @@ Edge types (per masterplan):
 
 from __future__ import annotations
 
+import hashlib
 import re
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 
@@ -73,6 +75,9 @@ _AFFIRMATIVE_COMPILED = [
     for phrase, edge_type in _AFFIRMATIVE_PATTERNS
 ]
 
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+POLICY_FIXTURES_DIR = _PROJECT_ROOT / "data" / "fixtures" / "policies"
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Public API
@@ -129,3 +134,83 @@ def detect_cue_phrases(sentence: str) -> list[dict[str, Any]]:
                 )
 
     return edges
+
+
+def _slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
+    return slug or "unknown"
+
+
+def load_demo_policy_text(payer: str, medication: str) -> str | None:
+    """Load a curated local policy text fixture for the payer/medication pair."""
+    candidates = [
+        POLICY_FIXTURES_DIR / f"{_slugify(payer)}__{_slugify(medication)}.txt",
+        POLICY_FIXTURES_DIR / f"{_slugify(payer)}.txt",
+        POLICY_FIXTURES_DIR / f"{_slugify(medication)}.txt",
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate.read_text(encoding="utf-8")
+    return None
+
+
+def _infer_documentation_format(sentence: str) -> str:
+    lower = sentence.lower()
+    if "lab" in lower or "%" in lower:
+        return "lab report"
+    if "imaging" in lower or "x-ray" in lower or "xray" in lower:
+        return "imaging report"
+    if "therapy" in lower or "treatment" in lower or "failure" in lower:
+        return "treatment history"
+    if "diagnosis" in lower or "diagnosed" in lower:
+        return "diagnosis note"
+    return "clinical note"
+
+
+def _extract_threshold(sentence: str) -> str | None:
+    percent_match = re.search(r"(\d+%|\d+\.\d+%)", sentence)
+    if percent_match:
+        return percent_match.group(1)
+
+    number_match = re.search(r"\b(\d+(?:\.\d+)?)\b", sentence)
+    if number_match:
+        return number_match.group(1)
+
+    return None
+
+
+def extract_flat_policy_rules(
+    policy_text: str,
+    *,
+    payer: str,
+    medication: str,
+) -> dict[str, Any]:
+    """Extract demo-scope flat policy rules from curated policy text."""
+    normalized = re.sub(r"\s+", " ", policy_text).strip()
+    raw_sentences = re.split(r"(?<=[.!?])\s+", normalized)
+    criteria: list[dict[str, Any]] = []
+
+    for index, sentence in enumerate(raw_sentences, start=1):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        edges = detect_cue_phrases(sentence)
+        criteria.append(
+            {
+                "criterion_id": f"criterion_{index}",
+                "criterion": sentence,
+                "evidence_required": _infer_documentation_format(sentence),
+                "threshold": _extract_threshold(sentence),
+                "documentation_format": _infer_documentation_format(sentence),
+                "negated": any(edge["negated"] for edge in edges),
+                "cue_phrases": [edge["cue_phrase_evidence"] for edge in edges],
+                "edge_types": [edge["edge_type"].value for edge in edges],
+            }
+        )
+
+    return {
+        "payer": payer,
+        "medication": medication,
+        "policy_version_hash": hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12],
+        "criteria": criteria,
+    }

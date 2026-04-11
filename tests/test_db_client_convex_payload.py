@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 import tools.db_client as db_client
-from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal
+from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal, ReviewField
 
 
 @pytest.mark.asyncio
@@ -123,6 +123,58 @@ async def test_save_pa_request_falls_back_to_create_when_upsert_missing(monkeypa
     await db_client.save_pa_request(request)
 
     assert calls == ["paRequests:upsertByMrnPortal", "paRequests:create"]
+
+
+@pytest.mark.asyncio
+async def test_save_pa_request_includes_review_fields_when_present(monkeypatch):
+    monkeypatch.setattr(db_client.convex_client, "base_url", "https://convex.example")
+    monkeypatch.setattr(db_client.convex_client, "deploy_key", "dev:test")
+
+    captured: dict[str, object] = {}
+
+    async def fake_mutation(function_name: str, args: dict):
+        captured["function_name"] = function_name
+        captured["args"] = args
+        return "doc_1"
+
+    monkeypatch.setattr(db_client.convex_client, "mutation", fake_mutation)
+
+    now = datetime.now(UTC)
+    request = PARequest(
+        mrn="MRN-00421",
+        portal=Portal.COVERMYMEDS,
+        medication_or_procedure="Humira 40mg",
+        status=PAStatusEnum.SUBMITTED,
+        fields_filled=["patient_name"],
+        gaps_detected=[],
+        policy_rules_ref="policy_rules:aetna:humira:abc123",
+        confidence_score=0.82,
+        requires_human_review=True,
+        review_fields=[
+            ReviewField(
+                field_name="patient_first_name",
+                source_key="patient.first_name",
+                value="Jane",
+                llm_certainty=0.9,
+                semantic_similarity=1.0,
+                historical_accuracy=0.8,
+                confidence=0.9,
+                hitl_required=False,
+            )
+        ],
+        created_at=now,
+        updated_at=now,
+    )
+
+    await db_client.save_pa_request(request)
+
+    assert captured["function_name"] == "paRequests:upsertByMrnPortal"
+    args = captured["args"]
+    assert isinstance(args, dict)
+    assert args["policyRulesRef"] == "policy_rules:aetna:humira:abc123"
+    assert args["confidenceScore"] == 0.82
+    assert args["requiresHumanReview"] is True
+    assert args["reviewFields"][0]["fieldName"] == "patient_first_name"
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from server.services.convex_client import convex_client
-from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal
+from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate, Portal, ReviewField
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +59,38 @@ def _coerce_str_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]
+
+
+def _coerce_review_fields(value: Any) -> list[ReviewField] | None:
+    if not isinstance(value, list):
+        return None
+
+    review_fields: list[ReviewField] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        normalized = {
+            "field_name": item.get("field_name") or item.get("fieldName") or "",
+            "source_key": item.get("source_key") or item.get("sourceKey") or "",
+            "value": str(item.get("value") or ""),
+            "llm_certainty": float(item.get("llm_certainty") or item.get("llmCertainty") or 0.0),
+            "semantic_similarity": float(item.get("semantic_similarity") or item.get("semanticSimilarity") or 0.0),
+            "historical_accuracy": float(item.get("historical_accuracy") or item.get("historicalAccuracy") or 0.0),
+            "confidence": float(item.get("confidence") or 0.0),
+            "hitl_required": bool(item.get("hitl_required") if item.get("hitl_required") is not None else item.get("hitlRequired")),
+        }
+        review_fields.append(ReviewField(**normalized))
+
+    return review_fields or None
+
+
+def _coerce_optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _coerce_status(value: Any) -> PAStatusEnum:
@@ -113,6 +145,18 @@ def parse_pa_request_payload(
         justification_summary=data.get("justification_summary") or data.get("justificationSummary"),
         submission_id=data.get("submission_id") or data.get("submissionId"),
         gif_path=data.get("gif_path") or data.get("gifPath"),
+        policy_rules_ref=data.get("policy_rules_ref") or data.get("policyRulesRef"),
+        confidence_score=_coerce_optional_float(
+            data.get("confidence_score")
+            if data.get("confidence_score") is not None
+            else data.get("confidenceScore")
+        ),
+        requires_human_review=data.get("requires_human_review")
+        if data.get("requires_human_review") is not None
+        else data.get("requiresHumanReview"),
+        review_fields=_coerce_review_fields(data.get("review_fields") or data.get("reviewFields")),
+        denial_reason=data.get("denial_reason") or data.get("denialReason"),
+        notes=data.get("notes"),
         created_at=created_at,
         updated_at=updated_at,
     )
@@ -213,6 +257,30 @@ async def save_pa_request(request: PARequest) -> bool:
                 args["submissionId"] = request.submission_id
             if request.gif_path is not None:
                 args["gifPath"] = request.gif_path
+            if request.policy_rules_ref is not None:
+                args["policyRulesRef"] = request.policy_rules_ref
+            if request.confidence_score is not None:
+                args["confidenceScore"] = request.confidence_score
+            if request.requires_human_review is not None:
+                args["requiresHumanReview"] = request.requires_human_review
+            if request.review_fields:
+                args["reviewFields"] = [
+                    {
+                        "fieldName": item.field_name,
+                        "sourceKey": item.source_key,
+                        "value": item.value,
+                        "llmCertainty": item.llm_certainty,
+                        "semanticSimilarity": item.semantic_similarity,
+                        "historicalAccuracy": item.historical_accuracy,
+                        "confidence": item.confidence,
+                        "hitlRequired": item.hitl_required,
+                    }
+                    for item in request.review_fields
+                ]
+            if request.denial_reason is not None:
+                args["denialReason"] = request.denial_reason
+            if request.notes is not None:
+                args["notes"] = request.notes
 
             try:
                 await convex_client.mutation("paRequests:upsertByMrnPortal", args)
@@ -264,6 +332,10 @@ async def save_status_update(update: PAStatusUpdate) -> bool:
                 "status": update.status.value,
                 "updatedAt": _convex_ms(update.checked_at),
             }
+            if update.notes:
+                args["notes"] = update.notes
+            if update.denial_reason:
+                args["denialReason"] = update.denial_reason
             await convex_client.mutation("paRequests:updateStatusByMrnPortal", args)
         except Exception:
             logger.warning("Failed to persist status update to Convex", exc_info=True)

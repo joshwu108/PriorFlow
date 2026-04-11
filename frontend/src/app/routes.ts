@@ -1,31 +1,23 @@
 import { createBrowserRouter } from 'react-router';
-import { Layout } from './pages/Layout';
-import { Home } from './pages/Home';
-import { Patients } from './pages/Patients';
-import { Eligibility } from './pages/Eligibility';
-import { PARequests } from './pages/PARequests';
-import { HumanReview } from './pages/HumanReview';
-import { AgentActivity } from './pages/AgentActivity';
-import { MockPortal } from './pages/MockPortal';
-import { Settings } from './pages/Settings';
-import { SignIn } from './pages/SignIn';
-import { NotFound } from './pages/NotFound';
 
 export const router = createBrowserRouter([
-  { path: '/signin', Component: SignIn },
+  {
+    path: '/signin',
+    lazy: async () => ({ Component: (await import('./pages/SignIn')).SignIn }),
+  },
   {
     path: '/',
-    Component: Layout,
+    lazy: async () => ({ Component: (await import('./pages/Layout')).Layout }),
     children: [
-      { index: true, Component: Home },
-      { path: 'patients', Component: Patients },
-      { path: 'eligibility', Component: Eligibility },
-      { path: 'pa-requests', Component: PARequests },
-      { path: 'human-review', Component: HumanReview },
-      { path: 'agent-activity', Component: AgentActivity },
-      { path: 'mock-portal', Component: MockPortal },
-      { path: 'settings', Component: Settings },
-      { path: '*', Component: NotFound },
+      { index: true, lazy: async () => ({ Component: (await import('./pages/Home')).Home }) },
+      { path: 'patients', lazy: async () => ({ Component: (await import('./pages/Patients')).Patients }) },
+      { path: 'eligibility', lazy: async () => ({ Component: (await import('./pages/Eligibility')).Eligibility }) },
+      { path: 'pa-requests', lazy: async () => ({ Component: (await import('./pages/PARequests')).PARequests }) },
+      { path: 'human-review', lazy: async () => ({ Component: (await import('./pages/HumanReview')).HumanReview }) },
+      { path: 'agent-activity', lazy: async () => ({ Component: (await import('./pages/AgentActivity')).AgentActivity }) },
+      { path: 'mock-portal', lazy: async () => ({ Component: (await import('./pages/MockPortal')).MockPortal }) },
+      { path: 'settings', lazy: async () => ({ Component: (await import('./pages/Settings')).Settings }) },
+      { path: '*', lazy: async () => ({ Component: (await import('./pages/NotFound')).NotFound }) },
     ],
   },
 ]);

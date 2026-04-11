@@ -16,7 +16,7 @@ Coverage:
 
 import pytest
 
-from tools.hpse import detect_cue_phrases, EdgeType
+from tools.hpse import detect_cue_phrases, EdgeType, extract_flat_policy_rules, load_demo_policy_text
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -193,3 +193,26 @@ class TestEdgeStructure:
         edges = detect_cue_phrases(sentence)
         assert len(edges) >= 1
         assert edges[0]["edge_type"] == EdgeType.AND
+
+
+class TestFlatPolicyExtraction:
+    def test_loads_curated_demo_policy_fixture(self):
+        policy_text = load_demo_policy_text("Aetna", "Humira")
+        assert policy_text is not None
+        assert "Humira" in policy_text
+
+    def test_extracts_flat_policy_rules(self):
+        policy_text = load_demo_policy_text("Aetna", "Humira")
+        assert policy_text is not None
+
+        payload = extract_flat_policy_rules(
+            policy_text,
+            payer="Aetna",
+            medication="Humira",
+        )
+
+        assert payload["payer"] == "Aetna"
+        assert payload["medication"] == "Humira"
+        assert payload["policy_version_hash"]
+        assert len(payload["criteria"]) >= 3
+        assert any(item["cue_phrases"] for item in payload["criteria"])

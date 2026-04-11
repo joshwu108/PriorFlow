@@ -122,6 +122,19 @@ class EligibilityResult(BaseModel):
     checked_at: datetime
 
 
+class ReviewField(BaseModel):
+    """Per-field review metadata persisted with a PA request."""
+
+    field_name: str
+    source_key: str
+    value: str
+    llm_certainty: float
+    semantic_similarity: float
+    historical_accuracy: float
+    confidence: float
+    hitl_required: bool
+
+
 class PARequest(BaseModel):
     """Output of Agent 2 (PA Form Filler).
     Written to DB after form submission."""
@@ -136,6 +149,12 @@ class PARequest(BaseModel):
     justification_summary: Optional[str] = None
     submission_id: Optional[str] = None
     gif_path: Optional[str] = None
+    policy_rules_ref: Optional[str] = None
+    confidence_score: Optional[float] = None
+    requires_human_review: Optional[bool] = None
+    review_fields: Optional[list[ReviewField]] = None
+    denial_reason: Optional[str] = None
+    notes: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

@@ -37,6 +37,27 @@ jobs:
           path: frontend/dist
           retention-days: 7
 
+  mock-portal-integration:
+    name: Mock Portal Integration
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install mock portal dependencies
+        working-directory: mock-portal
+        run: npm install
+
+      - name: Run mock portal integration tests
+        working-directory: mock-portal
+        run: npm test
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -65,19 +86,10 @@ jobs:
           CONVEX_URL: ""
           CONVEX_DEPLOY_KEY: ""
           BROWSER_USE_API_KEY: ""
+          SUPERMEMORY_API_KEY: ""
         run: |
           pip install pytest-cov
-          pytest --cov=agents --cov=tools --cov=server/services --cov-report=term-missing \
-            tests/test_pure_utilities.py \
-            tests/test_convex_client.py \
-            tests/test_status_monitor_agent.py \
-            tests/test_models.py \
-            tests/test_db_client_convex_payload.py \
-            tests/test_intake_convex_payload.py \
-            tests/test_orchestrator_eligibility.py \
-            tests/test_orchestrator_status_monitor.py \
-            tests/test_orchestrator_wait_for_run.py \
-            tests/test_eligibility_agent.py
+          pytest -q --cov=agents --cov=tools --cov=server --cov-report=term-missing
 
       - name: Upload coverage report
         if: matrix.python-version == '3.12'

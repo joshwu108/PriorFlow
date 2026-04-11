@@ -27,7 +27,7 @@ except Exception:  # noqa: BLE001
         return _decorator
 
 from shared.models import AgentType, Portal, AgentRun, EligibilityResult, PAStatusUpdate
-from server.observability import initialize_laminar
+from server.observability import initialize_laminar, set_trace_metadata, set_trace_session_id
 from server.services.convex_client import convex_client
 from tools import db_client
 from tools.alert_sender import send_pa_alert, build_approval_alert, build_denial_alert, build_delay_alert, create_pa_inbox
@@ -111,6 +111,7 @@ async def dispatch_full_flow(mrn: str) -> dict:
     )
 
     status_run_id: Optional[str] = None
+    pa_required = True
     if elig_status and elig_status.get("success"):
         pa_required = _read_pa_required(mrn)
         if pa_required:
@@ -120,7 +121,7 @@ async def dispatch_full_flow(mrn: str) -> dict:
         "eligibility_run_id": elig_run_id,
         "pa_run_id": pa_run_id,
         "status_run_id": status_run_id,
-        "pa_required": True,
+        "pa_required": pa_required,
     }
 
 
@@ -303,16 +304,15 @@ async def _start_run(run_id: str, agent_type: AgentType, mrn: str, portal: Porta
 )
 async def _run_with_retry(run_id: str, agent_type: AgentType, mrn: str, portal: Portal, fn: Callable[[str, Portal], Awaitable[None]]):
     initialize_laminar()
-    if Laminar and Laminar.is_initialized():
-        Laminar.set_trace_session_id(run_id)
-        Laminar.set_trace_metadata(
-            {
-                "component": "orchestrator",
-                "agent_type": agent_type.value,
-                "portal": portal.value,
-                "execution_mode": "live" if _is_live_execution(agent_type) else "fixture",
-            }
-        )
+    set_trace_session_id(run_id)
+    set_trace_metadata(
+        {
+            "component": "orchestrator",
+            "agent_type": agent_type.value,
+            "portal": portal.value,
+            "execution_mode": "live" if _is_live_execution(agent_type) else "fixture",
+        }
+    )
     attempt = 0
     while attempt < MAX_AGENT_RETRIES:
         try:

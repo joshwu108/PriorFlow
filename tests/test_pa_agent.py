@@ -431,6 +431,38 @@ async def test_post_process_continues_when_supermemory_storage_fails(
     assert "PA post-processing step failed for MRN-00421 during store_pa_outcome" in record.getMessage()
 
 
+@pytest.mark.asyncio
+async def test_post_process_persists_review_fields_and_policy_rules_ref(
+    tmp_path, monkeypatch, sample_chart
+):
+    import agents.pa_form_filler as pa_form_filler
+    import tools.db_client as db_client
+    import tools.memory_client as memory_client
+
+    monkeypatch.setattr(db_client, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(db_client, "convex_client", SimpleNamespace(enabled=False))
+    monkeypatch.setattr(memory_client, "MEMORY_DIR", tmp_path / "memory")
+    memory_client._cache.clear()
+
+    submission = await pa_form_filler._post_process(
+        "MRN-00421",
+        sample_chart,
+        SimpleNamespace(output="submitted"),
+    )
+
+    output_file = tmp_path / "pa_submission_MRN-00421.json"
+    assert output_file.exists()
+    with open(output_file) as f:
+        data = json.load(f)
+
+    assert submission["status"] == "submitted"
+    assert data["policy_rules_ref"].startswith("policy_rules:")
+    assert isinstance(data["confidence_score"], float)
+    assert isinstance(data["requires_human_review"], bool)
+    assert data["review_fields"]
+    assert any(field["field_name"] == "patient_first_name" for field in data["review_fields"])
+
+
 # ──────────────────────────────────────────────────────────────
 # Phase 3: Reliability + multi-MRN tests
 # ──────────────────────────────────────────────────────────────
