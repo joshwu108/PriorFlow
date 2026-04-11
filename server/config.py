@@ -1,11 +1,14 @@
 """Server configuration loaded from environment variables."""
 
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 # Support per-developer local overrides without touching tracked files.
-load_dotenv(".env", override=False)
-load_dotenv(".env.local", override=True)
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+load_dotenv(PROJECT_ROOT / ".env.local", override=True)
 
 
 class Settings:

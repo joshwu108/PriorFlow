@@ -93,6 +93,8 @@ class _V3TasksAdapter:
         task_prompt = kwargs.pop("task")
         session_id = kwargs.get("session_id")
         model = kwargs.pop("model", None) or kwargs.pop("llm", None)
+        if "sensitive_data" not in kwargs and "secrets" in kwargs:
+            kwargs["sensitive_data"] = kwargs.pop("secrets")
         run = self._client._client.run(task_prompt, model=model, **kwargs)
         task_id = str(getattr(run, "session_id", None) or session_id or f"session-{id(run)}")
         handle = _V3TaskHandle(run, task_id)

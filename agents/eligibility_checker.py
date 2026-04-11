@@ -7,14 +7,12 @@ determine if prior authorization is required.
 Owned by Dev 2.
 """
 
-import os
 from datetime import datetime, UTC
-
-from dotenv import load_dotenv
 
 from agents.base import (
     load_chart,
     get_sensitive_data,
+    get_env_value,
 )
 from agents.browser_use_client import AsyncBrowserUse
 from shared.constants import (
@@ -35,8 +33,6 @@ except Exception:  # noqa: BLE001
             return fn
 
         return _decorator
-
-load_dotenv()
 
 STEDI_LOGIN_URL = "https://portal.stedi.com/auth"
 STEDI_PORTAL_URL = "https://portal.stedi.com/"
@@ -62,7 +58,7 @@ You are a healthcare eligibility verification assistant.
 
 1. Open {STEDI_PORTAL_URL}.
 2. If already authenticated via existing profile session, continue without logging in.
-3. Only if login is required, use the Browser Use secrets already provided for Stedi.
+3. Only if login is required, use username `stedi_email` and password `stedi_password`.
 4. Ensure Test mode is ON.
 5. Create a new eligibility check.
 6. Select payer strictly based on the insurance plan/payer from chart: "{insurance['payer']}".
@@ -99,7 +95,8 @@ async def check_eligibility_stedi(mrn: str):
             }
         )
 
-    if not os.getenv("BROWSER_USE_API_KEY"):
+    api_key = get_env_value("BROWSER_USE_API_KEY")
+    if not api_key:
         raise RuntimeError("BROWSER_USE_API_KEY is not configured")
 
     sensitive = get_sensitive_data()
@@ -108,13 +105,13 @@ async def check_eligibility_stedi(mrn: str):
 
     chart = load_chart(mrn)
     task_prompt = _build_task_prompt(mrn, chart)
-    profile_id = os.getenv("BROWSER_USE_PROFILE_ID") or None
+    profile_id = get_env_value("BROWSER_USE_PROFILE_ID") or None
     model = (
-        os.getenv("BROWSER_USE_MODEL")
-        or os.getenv("BROWSER_USE_LLM")
+        get_env_value("BROWSER_USE_MODEL")
+        or get_env_value("BROWSER_USE_LLM")
         or "claude-sonnet-4.6"
     )
-    client = AsyncBrowserUse(api_key=os.getenv("BROWSER_USE_API_KEY"))
+    client = AsyncBrowserUse(api_key=api_key)
     session_id: str | None = None
 
     try:
@@ -128,11 +125,9 @@ async def check_eligibility_stedi(mrn: str):
         if hasattr(session, "live_url"):
             print(f"👁️  Live view: {session.live_url}")
 
-        # Browser Use Cloud docs scope secrets by domain and accept
-        # "username:password" values for portal login flows.
-        secrets: dict[str, str] = {
-            "portal.stedi.com": f"{sensitive['stedi_email']}:{sensitive['stedi_password']}",
-            "*.stedi.com": f"{sensitive['stedi_email']}:{sensitive['stedi_password']}",
+        sensitive_data: dict[str, str] = {
+            "stedi_email": sensitive["stedi_email"],
+            "stedi_password": sensitive["stedi_password"],
         }
 
         task = await client.tasks.create_task(
@@ -145,7 +140,7 @@ async def check_eligibility_stedi(mrn: str):
             flash_mode=True,
             thinking=True,
             allowed_domains=["portal.stedi.com", "*.stedi.com"],
-            secrets=secrets,
+            sensitive_data=sensitive_data,
             metadata={
                 "agent": "eligibility",
                 "portal": "stedi",

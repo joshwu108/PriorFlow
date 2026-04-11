@@ -9,25 +9,23 @@ the session and persist cookies to that profile.
 """
 
 import asyncio
-import os
 
-from browser_use_sdk import AsyncBrowserUse
-from dotenv import load_dotenv
+from agents.base import get_env_value, load_project_env
+from agents.browser_use_client import AsyncBrowserUse
 
-load_dotenv()
+load_project_env()
 
-CLOUD_PROFILE_ID = os.getenv(
+CLOUD_PROFILE_ID = get_env_value(
     "BROWSER_USE_PROFILE_ID", "bcf273d4-abc4-40c4-b506-8ad330d4c678"
 )
-CLOUD_BASE_URL = os.getenv("BROWSER_USE_BASE_URL", "https://api.browser-use.com/api/v3")
 
 
 async def main():
-    api_key = os.getenv("BROWSER_USE_API_KEY")
+    api_key = get_env_value("BROWSER_USE_API_KEY")
     if not api_key:
         raise RuntimeError("BROWSER_USE_API_KEY is required")
 
-    client = AsyncBrowserUse(api_key=api_key, base_url=CLOUD_BASE_URL)
+    client = AsyncBrowserUse(api_key=api_key)
     session = await client.sessions.create_session(
         profile_id=CLOUD_PROFILE_ID,
         start_url="https://www.covermymeds.health",
