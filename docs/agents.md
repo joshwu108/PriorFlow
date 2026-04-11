@@ -196,10 +196,13 @@ Each filled field receives a composite confidence score (0–1). Fields with sco
 uv run python scripts/run_full_flow.py MRN-00421
 # (Status monitor runs automatically as step 3 of the full flow)
 
-# Via API — triggered automatically by the orchestrator after PA submission
-curl -X POST http://localhost:8000/api/agents/run \
+# Via API — manually trigger a status check for a patient
+curl -X POST http://localhost:8000/api/pa/status/check \
   -H "Content-Type: application/json" \
-  -d '{"mrn": "MRN-00421"}'
+  -d '{"mrn": "MRN-00421", "portal": "covermymeds"}'
+
+# Poll the resulting run
+curl http://localhost:8000/api/agents/runs/<run_id>
 ```
 
 ### Output

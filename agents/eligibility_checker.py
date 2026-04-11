@@ -128,6 +128,15 @@ async def check_eligibility_stedi(mrn: str):
 
         # Always provide explicit credentials for login fallback.
         # Keep profile session enabled to avoid MFA when cookies are valid.
+        #
+        # Browser Use secrets dict key format:
+        #   - Named keys (e.g. "stedi_email") are available to the LLM agent as
+        #     named references it can inject directly into form fields by name.
+        #   - URL-pattern keys (e.g. "https://*.stedi.com") tell Browser Use to
+        #     auto-inject credentials whenever the browser navigates to a matching
+        #     origin.  The value must be "username|||password" — Browser Use splits
+        #     on the triple-pipe ("|||") separator to produce the username and
+        #     password fields expected by the browser's credential manager.
         secrets: dict[str, str] = {
             "stedi_email": sensitive["stedi_email"],
             "stedi_password": sensitive["stedi_password"],

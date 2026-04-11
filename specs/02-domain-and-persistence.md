@@ -18,14 +18,19 @@
 
 ### `PAStatusEnum`
 
+Values defined in `shared/models.py` and used by the Python backend:
+
 - `pending`
-- `checking_eligibility`
-- `generating_request`
 - `submitted`
 - `approved`
 - `denied`
 - `more_info_needed`
 - `cancelled`
+
+The frontend TypeScript `PAStatus` type (`frontend/src/lib/types.ts`) also includes
+the UI-only in-progress states `checking_eligibility`, `generating_request`, and
+`submitting`.  These are **not** in the Python enum and are never written by the
+backend or orchestrator — they exist solely for frontend display purposes.
 
 ## Core Entities
 
@@ -207,13 +212,11 @@ Reimplementation guidance:
 
 The current `db_client` prevents PA status regression.
 
-Observed rank order:
+Observed rank order (Python backend `PAStatusEnum` values only):
 
 1. `pending`
-2. `checking_eligibility`
-3. `generating_request`
-4. `submitted`
-5. terminal or higher-priority states:
+2. `submitted`
+3. terminal or higher-priority states:
    - `more_info_needed`
    - `approved`
    - `denied`

@@ -142,13 +142,27 @@ uv run python scripts/run_pa_demo.py
 ### Via the API
 
 ```bash
-# Trigger the full flow for a patient
-curl -X POST http://localhost:8000/api/agents/run \
+# Trigger an eligibility check
+curl -X POST http://localhost:8000/api/eligibility/check \
   -H "Content-Type: application/json" \
-  -d '{"mrn": "MRN-00421"}'
+  -d '{"mrn": "MRN-00421", "portal": "stedi"}'
 
-# Check agent run status
-curl http://localhost:8000/api/agents
+# Trigger a PA submission
+curl -X POST http://localhost:8000/api/pa/submit \
+  -H "Content-Type: application/json" \
+  -d '{"mrn": "MRN-00421", "portal": "covermymeds"}'
+
+# Trigger a status check (Agent 3)
+curl -X POST http://localhost:8000/api/pa/status/check \
+  -H "Content-Type: application/json" \
+  -d '{"mrn": "MRN-00421", "portal": "covermymeds"}'
+
+# Poll all agent runs (or filter by MRN / type)
+curl http://localhost:8000/api/agents/runs
+curl "http://localhost:8000/api/agents/runs?mrn=MRN-00421&type=pa_form_filler"
+
+# Poll a specific run by ID
+curl http://localhost:8000/api/agents/runs/<run_id>
 ```
 
 ## Project Structure

@@ -255,6 +255,15 @@ async def fill_covermymeds_pa(mrn: str):
             llm=CLOUD_LLM,
             task=task_prompt,
             start_url=COVERMYMEDS_URL,
+            # Browser Use secrets dict key format:
+            #   URL-pattern keys auto-inject credentials when the browser
+            #   navigates to a matching origin.  The OIDC login endpoint
+            #   requires a combined "username|||password" value — Browser Use
+            #   splits on the triple-pipe ("|||") separator and maps the two
+            #   parts to the browser credential manager's username and password
+            #   fields.  Non-OIDC origins (*.covermymeds.com / *.covermymeds.health)
+            #   receive individual credential values so the LLM agent can
+            #   reference them by domain context without the combined format.
             secrets={
                 "https://*.covermymeds.com": sensitive["cmm_username"],
                 "https://*.covermymeds.health": sensitive["cmm_password"],

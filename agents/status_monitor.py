@@ -159,6 +159,12 @@ async def monitor_covermymeds(mrn: str, patient_name: str):
             flash_mode=True,
             thinking=True,
             allowed_domains=["covermymeds.com", "covermymeds.health"],
+            # Browser Use secrets dict key format:
+            # URL-pattern keys auto-inject credentials for matching origins.
+            # The OIDC endpoint requires "username|||password" (triple-pipe
+            # separator); Browser Use splits this into username and password
+            # for the browser credential manager.  Individual domain keys
+            # supply each credential separately for non-OIDC origins.
             secrets={
                 "https://*.covermymeds.com": sensitive["cmm_username"],
                 "https://*.covermymeds.health": sensitive["cmm_password"],
