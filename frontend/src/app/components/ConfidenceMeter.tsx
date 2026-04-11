@@ -13,7 +13,7 @@ function getTone(score: number) {
     return {
       color: 'var(--success)',
       text: 'text-success',
-      track: 'rgba(34, 197, 94, 0.16)',
+      track: 'color-mix(in oklch, var(--success) 16%, transparent)',
     };
   }
 
@@ -21,7 +21,7 @@ function getTone(score: number) {
     return {
       color: 'var(--primary)',
       text: 'text-primary',
-      track: 'rgba(59, 130, 246, 0.16)',
+      track: 'color-mix(in oklch, var(--primary) 16%, transparent)',
     };
   }
 
@@ -29,14 +29,14 @@ function getTone(score: number) {
     return {
       color: 'var(--warning)',
       text: 'text-warning',
-      track: 'rgba(245, 158, 11, 0.18)',
+      track: 'color-mix(in oklch, var(--warning) 18%, transparent)',
     };
   }
 
   return {
     color: 'var(--destructive)',
     text: 'text-destructive',
-    track: 'rgba(239, 68, 68, 0.18)',
+    track: 'color-mix(in oklch, var(--destructive) 18%, transparent)',
   };
 }
 
