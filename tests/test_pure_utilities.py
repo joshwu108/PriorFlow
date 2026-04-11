@@ -352,3 +352,8 @@ class TestPAFillerBuildTaskPrompt:
     def test_no_extracted_says_none_for_missing(self):
         prompt = pa_filler._build_task_prompt("MRN-00421", MRN_00421_CHART, extracted=None)
         assert "none" in prompt.lower()
+
+    def test_policy_fixture_wired_into_prompt_for_aetna_humira(self):
+        assert "POLICY CONTEXT (HPSE flat extraction" in self.prompt
+        assert "aetna_humira.txt" in self.prompt
+        assert "Structured JSON" in self.prompt

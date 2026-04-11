@@ -19,6 +19,10 @@ from typing import Any
 from agents.base import load_chart, get_sensitive_data, get_env_value
 from agents.browser_use_client import AsyncBrowserUse
 from server.observability import initialize_laminar
+from tools.hpse_flat_pipeline import (
+    build_policy_context_for_prompt,
+    format_policy_block_for_pa_prompt,
+)
 from shared.constants import (
     COVERMYMEDS_URL,
     COVERMYMEDS_KEY_URL,
@@ -50,6 +54,32 @@ EXTRACTION_DIR = Path("output") / "minimax"
 logger = logging.getLogger(__name__)
 
 
+def _load_chart_for_key_flow(mrn: str) -> dict:
+    """Load chart for key flow; empty dict when unknown MRN or load failure (with warnings)."""
+    if mrn == "UNKNOWN":
+        logger.warning(
+            "key flow chart fallback: MRN is UNKNOWN; proceeding without chart JSON — "
+            "post-processing will skip chart-based finalization"
+        )
+        return {}
+    try:
+        return load_chart(mrn)
+    except FileNotFoundError:
+        logger.warning(
+            "key flow chart fallback: no chart file for MRN %s — post-processing will skip "
+            "chart-based finalization",
+            mrn,
+        )
+        return {}
+    except Exception:
+        logger.warning(
+            "key flow chart fallback: failed to load chart for MRN %s",
+            mrn,
+            exc_info=True,
+        )
+        return {}
+
+
 def _format_phone(raw: str) -> str:
     """Normalize phone to XXX-XXX-XXXX format for CoverMyMeds."""
     digits = "".join(c for c in raw if c.isdigit())
@@ -57,7 +87,13 @@ def _format_phone(raw: str) -> str:
         digits = "555" + digits  # prefix area code for short numbers
     if len(digits) == 10:
         return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
-    return raw  # return as-is if can't format
+    logger.warning(
+        "phone format fallback: could not normalize to 10 digits (digit_count=%s, raw_len=%s); "
+        "returning raw input for CoverMyMeds",
+        len(digits),
+        len(raw),
+    )
+    return raw
 
 
 def _infer_gender(first_name: str) -> str:
@@ -69,7 +105,11 @@ def _infer_gender(first_name: str) -> str:
         return "Female"
     if lower in male_names:
         return "Male"
-    return "Female"  # default fallback
+    logger.warning(
+        "gender inference fallback: first name not in demo heuristic lists; defaulting to Female "
+        "(verify patient gender in portal if needed)"
+    )
+    return "Female"
 
 
 def _load_minimax_extraction(mrn: str) -> dict[str, Any] | None:
@@ -135,6 +175,11 @@ def _build_task_prompt(mrn: str, chart: dict, extracted: dict[str, Any] | None =
     patient_gender = extracted_gender or _infer_gender(first_name)
     missing_fields = extracted.get("missing_fields", []) if extracted else []
 
+    policy_ctx = build_policy_context_for_prompt(chart)
+    policy_section = (
+        format_policy_block_for_pa_prompt(policy_ctx) if policy_ctx else ""
+    )
+
     return f"""
 You are a prior authorization specialist. Submit a PA request on CoverMyMeds.
 IMPORTANT: Be efficient — combine actions, avoid unnecessary scrolling/searching.
@@ -196,7 +241,7 @@ Click "Send To Prescriber" (NOT "Send To Plan").
   - Select "Email" method → "Continue"
   - Enter prescriber email: abhi.pasam@gmail.com → "Send email"
   - Confirm the email was sent successfully.
-
+{policy_section}
 Data provenance:
   - Prefer extracted chart fields from PDF ingestion when available.
   - Payer hint: "{payer}"

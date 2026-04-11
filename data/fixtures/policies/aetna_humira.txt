@@ -1,0 +1,16 @@
+Aetna Clinical Policy — Adalimumab (Humira) for Rheumatoid Arthritis
+
+4.1 Initial authorization
+Prior authorization is required when the patient has a diagnosis of rheumatoid arthritis (ICD-10 M05–M06) and adalimumab is requested.
+
+4.2 Step therapy
+Coverage is approved only if the patient has failed or been intolerant to at least one conventional synthetic DMARD (e.g., methotrexate) at an adequate dose and duration, unless contraindicated.
+
+4.3 Laboratory monitoring
+Lab results showing ESR or CRP within the past 90 days must be submitted in addition to clinical notes documenting active disease.
+
+4.4 TB and infection screening
+A negative TB test (QuantiFERON or PPD) within 12 months prior to initiation is required. Hepatitis B surface antigen must be documented.
+
+4.5 Continued therapy
+Re-authorization is required after 12 months of therapy. Documentation must show response to therapy per ACR criteria.
