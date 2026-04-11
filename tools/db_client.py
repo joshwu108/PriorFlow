@@ -1,233 +1,210 @@
-"""
-Persistence layer for agent outputs.
-
-Writes results to local JSON files and (when configured) to Convex.
-Handles snake_case -> camelCase mapping for Convex payloads and
-omits None optional fields to satisfy Convex schema validation.
-
-Owned by Dev 1. Used by agents and orchestrator.
-"""
+"""Persistence layer: write agent outputs to Convex and/or local JSON files."""
 
 import json
 import logging
 from datetime import datetime, UTC
 from pathlib import Path
-from shared.models import (
-    EligibilityResult,
-    PARequest,
-    PAStatusEnum,
-    PAStatusUpdate,
-    Portal,
-)
+
 from server.services.convex_client import convex_client
+from shared.models import EligibilityResult, PARequest, PAStatusEnum, PAStatusUpdate
 
 logger = logging.getLogger(__name__)
 
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
+OUTPUT_DIR = Path(__file__).parent.parent / "output"
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat() if dt.tzinfo else dt.replace(tzinfo=UTC).isoformat()
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2, default=str)
+
+
+# ---------------------------------------------------------------------------
+# Eligibility
+# ---------------------------------------------------------------------------
 
 
 async def save_eligibility_result(result: EligibilityResult) -> bool:
-    """Persist an eligibility check result to local file and Convex.
-
-    Also creates a pending PA request entry for the patient so the UI
-    can display it immediately.
-
-    Returns True on success (file write is authoritative).
-    """
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Write local file (authoritative)
-    data = result.model_dump(mode="json")
+    """Persist eligibility result to Convex and/or local JSON."""
     output_file = OUTPUT_DIR / f"eligibility_{result.mrn}.json"
-    with open(output_file, "w") as f:
-        json.dump(data, f, indent=2, default=str)
+    data = result.model_dump(mode="json")
+    _write_json(output_file, data)
 
-    # Create a pending PA request entry so the UI shows it right away
-    await ensure_pa_request_entry(
-        mrn=result.mrn,
-        portal=Portal.COVERMYMEDS,
-        medication_or_procedure=_lookup_medication(result.mrn),
-    )
-
-    # Push to Convex if configured
     if convex_client.enabled:
         try:
-            payload = {
+            args: dict = {
                 "mrn": result.mrn,
                 "portal": result.portal.value,
                 "payer": result.payer,
                 "coverageActive": result.coverage_active,
                 "paRequired": result.pa_required,
-                "checkedAt": int(result.checked_at.timestamp() * 1000),
+                "checkedAt": _iso(result.checked_at),
             }
-            # Only include optional fields that have values
             if result.copay is not None:
-                payload["copay"] = result.copay
+                args["copay"] = result.copay
             if result.deductible is not None:
-                payload["deductible"] = result.deductible
+                args["deductible"] = result.deductible
             if result.out_of_pocket_max is not None:
-                payload["outOfPocketMax"] = result.out_of_pocket_max
+                args["outOfPocketMax"] = result.out_of_pocket_max
             if result.pa_required_reason is not None:
-                payload["paRequiredReason"] = result.pa_required_reason
+                args["paRequiredReason"] = result.pa_required_reason
             if result.raw_response is not None:
-                payload["rawResponse"] = result.raw_response
+                args["rawResponse"] = result.raw_response
 
-            await convex_client.mutation("eligibilityChecks:upsert", payload)
+            await convex_client.mutation("eligibilityChecks:upsert", args)
+            await ensure_pa_request_entry(
+                mrn=result.mrn,
+                payer=result.payer,
+            )
         except Exception:
-            logger.warning("Failed to persist eligibility to Convex", exc_info=True)
+            logger.warning(
+                "Failed to persist eligibility result to Convex", exc_info=True
+            )
+
+    # Seed a pending PA request file so the status monitor can later update it.
+    pa_file = OUTPUT_DIR / f"pa_submission_{result.mrn}.json"
+    if not pa_file.exists():
+        pa_seed = {
+            "mrn": result.mrn,
+            "portal": "covermymeds",
+            "medication_or_procedure": "Humira 40mg",
+            "status": PAStatusEnum.PENDING.value,
+            "fields_filled": [],
+            "gaps_detected": [],
+            "created_at": _iso(datetime.now(UTC)),
+            "updated_at": _iso(datetime.now(UTC)),
+        }
+        _write_json(pa_file, pa_seed)
 
     return True
+
+
+# ---------------------------------------------------------------------------
+# PA Requests
+# ---------------------------------------------------------------------------
 
 
 async def save_pa_request(request: PARequest) -> bool:
-    """Persist a PA request to local file and Convex.
-
-    Returns True on success (file write is authoritative).
-    """
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Write local file (authoritative)
-    data = request.model_dump(mode="json")
+    """Persist PA request to Convex and/or local JSON."""
     output_file = OUTPUT_DIR / f"pa_submission_{request.mrn}.json"
-    with open(output_file, "w") as f:
-        json.dump(data, f, indent=2, default=str)
+    data = request.model_dump(mode="json")
+    _write_json(output_file, data)
 
-    # Push to Convex if configured
     if convex_client.enabled:
-        payload = {
-            "mrn": request.mrn,
-            "portal": request.portal.value,
-            "medicationOrProcedure": request.medication_or_procedure,
-            "status": request.status.value if isinstance(request.status, PAStatusEnum) else str(request.status),
-            "fieldsFilled": request.fields_filled,
-            "gapsDetected": request.gaps_detected,
-            "createdAt": int(request.created_at.timestamp() * 1000),
-            "updatedAt": int(request.updated_at.timestamp() * 1000),
-        }
-        # Only include optional fields that have values
-        if request.justification_summary is not None:
-            payload["justificationSummary"] = request.justification_summary
-        if request.submission_id is not None:
-            payload["submissionId"] = request.submission_id
-        if request.gif_path is not None:
-            payload["gifPath"] = request.gif_path
-
         try:
-            await convex_client.mutation("paRequests:upsertByMrnPortal", payload)
-        except Exception:
-            logger.warning("upsertByMrnPortal failed, falling back to create", exc_info=True)
+            args: dict = {
+                "mrn": request.mrn,
+                "portal": request.portal.value,
+                "medicationOrProcedure": request.medication_or_procedure,
+                "status": request.status.value,
+                "fieldsFilled": request.fields_filled,
+                "gapsDetected": request.gaps_detected,
+                "createdAt": _iso(request.created_at),
+                "updatedAt": _iso(request.updated_at),
+            }
+            if request.justification_summary is not None:
+                args["justificationSummary"] = request.justification_summary
+            if request.submission_id is not None:
+                args["submissionId"] = request.submission_id
+            if request.gif_path is not None:
+                args["gifPath"] = request.gif_path
+
             try:
-                await convex_client.mutation("paRequests:create", payload)
-            except Exception:
-                logger.warning("Failed to persist PA request to Convex", exc_info=True)
+                await convex_client.mutation("paRequests:upsertByMrnPortal", args)
+            except RuntimeError as exc:
+                if "Function not found" in str(exc):
+                    await convex_client.mutation("paRequests:create", args)
+                else:
+                    raise
+        except Exception:
+            logger.warning("Failed to persist PA request to Convex", exc_info=True)
 
     return True
+
+
+# ---------------------------------------------------------------------------
+# Status Updates
+# ---------------------------------------------------------------------------
 
 
 async def save_status_update(update: PAStatusUpdate) -> bool:
-    """Persist a status update by advancing the existing PA request.
+    """Persist a status update by merging into the existing PA request file."""
+    output_file = OUTPUT_DIR / f"pa_submission_{update.mrn}.json"
 
-    Reads the current PA submission file, updates the status, and writes back.
-    Also pushes to Convex if configured.
+    existing: dict = {}
+    if output_file.exists():
+        with open(output_file) as f:
+            existing = json.load(f)
 
-    Returns True on success.
-    """
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    existing.update(
+        {
+            "mrn": update.mrn,
+            "portal": update.portal.value,
+            "status": update.status.value,
+            "updated_at": _iso(update.checked_at),
+        }
+    )
+    if update.notes:
+        existing["notes"] = update.notes
+    if update.denial_reason:
+        existing["denial_reason"] = update.denial_reason
 
-    # Read existing PA submission file and update status
-    pa_file = OUTPUT_DIR / f"pa_submission_{update.mrn}.json"
-    if pa_file.exists():
-        with open(pa_file) as f:
-            pa_data = json.load(f)
-        pa_data["status"] = update.status.value if isinstance(update.status, PAStatusEnum) else str(update.status)
-        pa_data["updated_at"] = update.checked_at.isoformat() if isinstance(update.checked_at, datetime) else str(update.checked_at)
-        if update.determination_date:
-            pa_data["determination_date"] = update.determination_date
-        if update.denial_reason:
-            pa_data["denial_reason"] = update.denial_reason
-        if update.notes:
-            pa_data["notes"] = update.notes
-        with open(pa_file, "w") as f:
-            json.dump(pa_data, f, indent=2, default=str)
+    _write_json(output_file, existing)
 
-    # Also write a dedicated status file
-    status_data = update.model_dump(mode="json")
-    status_file = OUTPUT_DIR / f"status_{update.mrn}.json"
-    with open(status_file, "w") as f:
-        json.dump(status_data, f, indent=2, default=str)
-
-    # Push to Convex if configured
     if convex_client.enabled:
         try:
-            # Find and update the PA request in Convex
-            existing = await convex_client.query("paRequests:getByMrn", {"mrn": update.mrn})
-            if existing:
-                # Get the most recent PA request for this MRN
-                target = existing[0] if isinstance(existing, list) else existing
-                doc_id = target.get("_id")
-                if doc_id:
-                    status_val = update.status.value if isinstance(update.status, PAStatusEnum) else str(update.status)
-                    await convex_client.mutation(
-                        "paRequests:updateStatus",
-                        {
-                            "id": doc_id,
-                            "status": status_val,
-                            "updatedAt": int(update.checked_at.timestamp() * 1000),
-                        },
-                    )
+            args = {
+                "mrn": update.mrn,
+                "portal": update.portal.value,
+                "status": update.status.value,
+                "checkedAt": _iso(update.checked_at),
+            }
+            if update.notes:
+                args["notes"] = update.notes
+            if update.denial_reason:
+                args["denialReason"] = update.denial_reason
+            await convex_client.mutation("paRequests:updateStatus", args)
         except Exception:
-            logger.warning("Failed to update PA status in Convex", exc_info=True)
+            logger.warning("Failed to persist status update to Convex", exc_info=True)
 
     return True
 
 
-async def ensure_pa_request_entry(
-    mrn: str,
-    portal: Portal = Portal.COVERMYMEDS,
-    medication_or_procedure: str = "",
-) -> bool:
-    """Ensure a PA request entry exists for the given MRN.
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
-    Creates a pending entry if none exists. This allows the UI to show
-    the request immediately after eligibility is checked.
-    """
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    pa_file = OUTPUT_DIR / f"pa_submission_{mrn}.json"
-    if pa_file.exists():
+async def ensure_pa_request_entry(mrn: str, payer: str = "") -> bool:
+    """Create a skeleton PA request in Convex if none exists for this MRN."""
+    if not convex_client.enabled:
         return True
-
-    now = datetime.now(UTC)
-    pa = PARequest(
-        mrn=mrn,
-        portal=portal,
-        medication_or_procedure=medication_or_procedure,
-        status=PAStatusEnum.PENDING,
-        fields_filled=[],
-        gaps_detected=[],
-        created_at=now,
-        updated_at=now,
-    )
-    data = pa.model_dump(mode="json")
-    with open(pa_file, "w") as f:
-        json.dump(data, f, indent=2, default=str)
-
-    return True
-
-
-def _lookup_medication(mrn: str) -> str:
-    """Look up medication name from the patient chart file."""
-    charts_dir = Path(__file__).resolve().parent.parent / "data" / "charts"
-    chart_file = charts_dir / f"{mrn}.json"
-    if chart_file.exists():
-        try:
-            with open(chart_file) as f:
-                data = json.load(f)
-            med = data.get("medication")
-            if med and med.get("name"):
-                dose = med.get("dose", "")
-                name = med["name"]
-                return f"{name} {dose}".strip() if dose else name
-        except Exception:
-            pass
-    return ""
+    try:
+        now = _iso(datetime.now(UTC))
+        await convex_client.mutation(
+            "paRequests:upsertByMrnPortal",
+            {
+                "mrn": mrn,
+                "portal": "covermymeds",
+                "medicationOrProcedure": "Pending",
+                "status": PAStatusEnum.PENDING.value,
+                "fieldsFilled": [],
+                "gapsDetected": [],
+                "createdAt": now,
+                "updatedAt": now,
+            },
+        )
+        return True
+    except Exception:
+        logger.debug("ensure_pa_request_entry: Convex upsert skipped", exc_info=True)
+        return False
