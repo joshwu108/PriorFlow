@@ -44,6 +44,7 @@ frontend/
 │   │   │   ├── PARequests.tsx    # PA request list filtered by status tabs
 │   │   │   ├── AgentActivity.tsx # Live agent run log + GIF viewer
 │   │   │   ├── MockPortal.tsx    # In-browser mock payer portal
+│   │   │   ├── HumanReview.tsx    # HITL review queue with priority classification + confidence
 │   │   │   ├── Settings.tsx      # Environment / integration settings
 │   │   │   ├── SignIn.tsx        # Sign-in screen (client-side only, no auth server)
 │   │   │   ├── Layout.tsx        # Shell: sidebar, nav, toast outlet; owns PADashboardContext
@@ -51,12 +52,14 @@ frontend/
 │   │   └── components/
 │   │       ├── AgentActivityFeed.tsx   # Streaming step log for a single agent run
 │   │       ├── ChartUploader.tsx       # PDF drag-and-drop → POST /intake/pdf
+│   │       ├── ConfidenceMeter.tsx     # Circular confidence gauge with OKLCH color-coded thresholds
 │   │       ├── EligibilityResult.tsx   # Coverage badge + copay/deductible summary
 │   │       ├── PARequestCard.tsx       # Single PA request status card
 │   │       ├── PAStatusBadge.tsx       # Colored label for PAStatus values
 │   │       ├── PatientCard.tsx         # Patient summary tile
 │   │       ├── PatientList.tsx         # Filterable patient list
 │   │       ├── StatusTimeline.tsx      # Visual pipeline stages for a PA request
+│   │       ├── WorkflowBoard.tsx       # Pipeline stage visualization with flow connectors
 │   │       ├── page-layout.tsx         # Reusable page header + content wrapper
 │   │       └── ui/                     # shadcn-style Radix primitives (40+ components)
 │   ├── lib/
@@ -83,6 +86,7 @@ frontend/
 | `/patients` | `Patients` | Patient chart list; PDF intake upload |
 | `/eligibility` | `Eligibility` | Eligibility check results per patient |
 | `/pa-requests` | `PARequests` | PA requests tabbed by status |
+| `/human-review` | `HumanReview` | Human-in-the-loop review queue with priority classification and confidence scoring |
 | `/agent-activity` | `AgentActivity` | Agent run history and GIF recordings |
 | `/mock-portal` | `MockPortal` | Simulated payer portal (demo mode) |
 | `/settings` | `Settings` | Backend / integration configuration |

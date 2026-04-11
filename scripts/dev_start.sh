@@ -20,7 +20,7 @@ BACKEND_PID=$!
 
 # Start frontend (if frontend/package.json exists)
 if [ -f frontend/package.json ]; then
-    echo "Starting Next.js frontend on port ${FRONTEND_PORT:-3000}..."
+    echo "Starting Vite frontend on port ${FRONTEND_PORT:-5173}..."
     cd frontend && npm run dev &
     FRONTEND_PID=$!
     cd ..
@@ -34,7 +34,7 @@ echo "=== Servers Running ==="
 echo "  Backend:  http://localhost:${BACKEND_PORT:-8000}"
 echo "  API Docs: http://localhost:${BACKEND_PORT:-8000}/docs"
 if [ -n "$FRONTEND_PID" ]; then
-    echo "  Frontend: http://localhost:${FRONTEND_PORT:-3000}"
+    echo "  Frontend: http://localhost:${FRONTEND_PORT:-5173}"
 fi
 echo ""
 echo "Press Ctrl+C to stop all servers."

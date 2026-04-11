@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -142,7 +143,6 @@ export function HumanReview() {
               <div className="text-[10px] tracking-[0.18em] text-muted-foreground/55 uppercase mb-2">{card.label}</div>
               <div
                 className={`text-5xl font-bold tabular-nums leading-none mb-2 ${card.alert ? 'text-warning' : 'text-foreground'}`}
-                style={{ fontFamily: '"Playfair Display", serif' }}
               >
                 {card.value}
               </div>
@@ -266,12 +266,27 @@ export function HumanReview() {
           </div>
 
           <div className="flex min-h-0 flex-col rounded border border-border bg-card overflow-hidden">
+            <AnimatePresence mode="wait">
             {!selected ? (
-              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
+              <motion.div
+                key="empty"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+                className="flex-1 flex items-center justify-center text-sm text-muted-foreground"
+              >
                 Select a case from the review queue
-              </div>
+              </motion.div>
             ) : (
-              <>
+              <motion.div
+                key={selected.request.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="flex flex-col flex-1 min-h-0"
+              >
                 <div className="px-5 py-4 border-b border-border">
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -430,27 +445,28 @@ export function HumanReview() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         onClick={() => stageAction('approve')}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded border border-success/30 bg-success/10 text-success text-xs font-semibold uppercase tracking-[0.14em]"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-success/30 bg-success/10 text-success text-xs font-semibold uppercase tracking-[0.14em] hover:bg-success/20 hover:border-success/50 active:scale-[0.97] transition-all duration-150"
                       >
                         Stage Approval
                       </button>
                       <button
                         onClick={() => stageAction('request_info')}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded border border-warning/30 bg-warning/10 text-warning text-xs font-semibold uppercase tracking-[0.14em]"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-warning/30 bg-warning/10 text-warning text-xs font-semibold uppercase tracking-[0.14em] hover:bg-warning/20 hover:border-warning/50 active:scale-[0.97] transition-all duration-150"
                       >
                         Request Docs
                       </button>
                       <button
                         onClick={() => stageAction('escalate')}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-[0.14em]"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-[0.14em] hover:bg-destructive/20 hover:border-destructive/50 active:scale-[0.97] transition-all duration-150"
                       >
                         Escalate
                       </button>
                     </div>
                   </div>
                 </div>
-              </>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </div>
       </div>

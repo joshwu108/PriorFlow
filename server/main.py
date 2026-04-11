@@ -61,6 +61,11 @@ async def health_check():
     }
 
 
+@app.get("/health", include_in_schema=False)
+async def root_health_check():
+    return await health_check()
+
+
 @app.post("/api/webhooks/agentmail")
 async def agentmail_webhook(payload: dict):
     """Receive inbound email events from Agentmail.
