@@ -1,0 +1,56 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BACKEND_PORT: ${BACKEND_PORT:-8000}
+      FRONTEND_PORT: ${FRONTEND_PORT:-5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - .:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health'); sys.exit(0)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  frontend:
+    image: node:20-slim
+    working_dir: /app/frontend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000/api}
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0 --port ${FRONTEND_PORT:-5173}"
+    ports:
+      - "${FRONTEND_PORT:-5173}:${FRONTEND_PORT:-5173}"
+    volumes:
+      - .:/app
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  convex:
+    image: node:20-slim
+    working_dir: /app
+    profiles:
+      - convex
+    env_file:
+      - path: .env
+        required: false
+    command: sh -c "npm ci && npx convex dev"
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/app

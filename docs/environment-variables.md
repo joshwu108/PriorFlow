@@ -115,6 +115,7 @@ Browser Use / Playwright auto-instrumentation is intentionally disabled. Laminar
 | `BACKEND_PORT` | No | Port for the FastAPI server. Default: `8000`. |
 | `FRONTEND_PORT` | No | Port for the Vite dev server. Default: `5173`. |
 | `FRONTEND_URL` | No | Full origin of the frontend (e.g. `http://localhost:5173`). Used to configure CORS in non-development environments. |
+| `PRIORFLOW_API_KEY` | No | Shared API key for FastAPI routes. When set, all non-health API routes require an `X-API-Key` header with the same value. Leave blank for local development. |
 | `ENABLE_AGENT_EXECUTION` | No | Set to `true` to allow the API to trigger live agent runs. Set to `false` (or omit) to keep the backend in read-only/demo mode. Default: `false`. |
 
 ---
@@ -170,5 +171,6 @@ FLEXPA_SECRET_KEY=
 BACKEND_PORT=8000
 FRONTEND_PORT=5173
 FRONTEND_URL=http://localhost:5173
+PRIORFLOW_API_KEY=
 ENABLE_AGENT_EXECUTION=true
 ```

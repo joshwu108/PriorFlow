@@ -91,12 +91,12 @@ export function StatusTimeline({ request, run }: StatusTimelineProps) {
                 className={`flex items-center justify-center size-8 rounded-md border transition-colors ${
                   item.complete
                     ? isDecision && request.status === 'approved'
-                      ? 'bg-emerald-500 border-emerald-500 text-white'
+                      ? 'bg-success border-success text-primary-foreground'
                       : isDecision && request.status === 'denied'
-                      ? 'bg-destructive border-destructive text-white'
+                      ? 'bg-destructive border-destructive text-destructive-foreground'
                       : 'bg-primary border-primary text-primary-foreground'
                     : item.active
-                    ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600'
+                    ? 'border-success bg-success/10 text-success'
                     : 'border-border bg-card text-muted-foreground'
                 }`}
               >
@@ -112,7 +112,7 @@ export function StatusTimeline({ request, run }: StatusTimelineProps) {
               </p>
               <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{item.meta}</p>
               {item.active && !item.complete && (
-                <p className="text-[10px] text-emerald-600 mt-1 tracking-wider">[IN PROGRESS...]</p>
+                <p className="text-[10px] text-success mt-1 tracking-wider">[IN PROGRESS...]</p>
               )}
             </div>
           </div>

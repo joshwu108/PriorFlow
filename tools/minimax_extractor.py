@@ -101,10 +101,11 @@ def extract_pdf_to_pa_fields(pdf_path: Path) -> dict[str, Any]:
     raw_text = _extract_pdf_text_local(pdf_path)
     client = MiniMaxClient()
     extracted = _regex_extract(raw_text)
+    file_id = "local_pdf"
 
     if getattr(client, "enabled", True):
         try:
-            client.upload_file(pdf_path)
+            file_id = client.upload_file(pdf_path)
         except MiniMaxClientError:
             pass
 
@@ -117,6 +118,7 @@ def extract_pdf_to_pa_fields(pdf_path: Path) -> dict[str, Any]:
     else:
         extracted = _normalize_extracted(extracted)
 
+    extracted["source"]["minimax_file_id"] = file_id
     extracted["source"]["extracted_at"] = extracted["source"].get("extracted_at") or ""
     return extracted
 
