@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { FileText, CheckCircle2, XCircle, Clock, AlertCircle, Search, RefreshCw } from 'lucide-react';
+import { ConfidenceMeter } from '../components/ConfidenceMeter';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { StatusTimeline } from '../components/StatusTimeline';
 import { usePADashboardContext } from '../../lib/hooks';
 import { PARequest } from '../../lib/types';
+import { deriveReviewQueueItem, getReviewRecommendationLabel } from '../../lib/dashboard';
 
 type TabKey = 'all' | 'pending' | 'approved' | 'denied' | 'info_needed';
 
@@ -103,6 +105,22 @@ export function PARequests() {
         .filter((run) => run.patientId === selectedRequest.patientId && run.type === 'pa_submission')
         .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())[0]
     : undefined;
+
+  const selectedPatient = selectedRequest
+    ? dashboard.patients.find((patient) => patient.id === selectedRequest.patientId)
+    : undefined;
+
+  const selectedReview = useMemo(
+    () =>
+      selectedRequest
+        ? deriveReviewQueueItem({
+            request: selectedRequest,
+            patient: selectedPatient,
+            run: relatedRun,
+          })
+        : null,
+    [relatedRun, selectedPatient, selectedRequest]
+  );
 
   return (
     <div className="flex flex-col relative w-full min-h-full">
@@ -267,6 +285,79 @@ export function PARequests() {
                   )}
                 </div>
               </div>
+              {selectedReview && (
+                <div>
+                  <div className="flex items-center gap-2 mb-4">
+                    <span className="inline-block size-1.5 bg-foreground rounded-sm rotate-45" />
+                    <span className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase font-semibold">Review Decision Support</span>
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+                    <div className="rounded border border-border/60 bg-accent/20 p-4">
+                      <ConfidenceMeter
+                        score={selectedReview.confidenceScore}
+                        size="sm"
+                        label="Confidence"
+                        caption={
+                          selectedReview.confidenceScore >= 80
+                            ? 'Automation has enough signal for a quick review.'
+                            : 'Manual verification is recommended before the next action.'
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-3">
+                      <div className="rounded border border-border/60 bg-accent/20 p-4">
+                        <div className="text-muted-foreground text-[10px] tracking-wider uppercase mb-1">Recommended Action</div>
+                        <div
+                          className={`text-sm font-semibold ${
+                            selectedReview.recommendedAction === 'approve'
+                              ? 'text-success'
+                              : selectedReview.recommendedAction === 'request_info'
+                              ? 'text-warning'
+                              : selectedReview.recommendedAction === 'escalate'
+                              ? 'text-destructive'
+                              : 'text-primary'
+                          }`}
+                        >
+                          {getReviewRecommendationLabel(selectedReview.recommendedAction)}
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                          {selectedReview.reasonSummary}
+                        </div>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div className="rounded border border-border/60 bg-card p-4">
+                          <div className="text-muted-foreground text-[10px] tracking-wider uppercase mb-2">Evidence</div>
+                          <div className="space-y-1.5">
+                            {selectedReview.evidence.length > 0 ? (
+                              selectedReview.evidence.slice(0, 4).map((entry) => (
+                                <div key={entry} className="text-xs text-muted-foreground leading-relaxed">
+                                  {entry}
+                                </div>
+                              ))
+                            ) : (
+                              <div className="text-xs text-muted-foreground">No synced evidence available yet.</div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="rounded border border-border/60 bg-card p-4">
+                          <div className="text-muted-foreground text-[10px] tracking-wider uppercase mb-2">Missing / Requested</div>
+                          <div className="space-y-1.5">
+                            {selectedReview.missingArtifacts.length > 0 ? (
+                              selectedReview.missingArtifacts.slice(0, 4).map((entry) => (
+                                <div key={entry} className="text-xs text-muted-foreground leading-relaxed">
+                                  {entry}
+                                </div>
+                              ))
+                            ) : (
+                              <div className="text-xs text-muted-foreground">No major documentation gaps detected.</div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               <div>
                 <div className="flex items-center gap-2 mb-4">
                   <span className="inline-block size-1.5 bg-foreground rounded-sm rotate-45" />

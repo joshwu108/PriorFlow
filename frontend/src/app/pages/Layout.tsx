@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  ShieldAlert,
   LogOut,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -27,6 +28,7 @@ const navigation = [
   { name: 'PATIENTS', href: '/patients', icon: Users },
   { name: 'ELIGIBILITY', href: '/eligibility', icon: FileCheck },
   { name: 'PA REQUESTS', href: '/pa-requests', icon: ClipboardList },
+  { name: 'HUMAN REVIEW', href: '/human-review', icon: ShieldAlert },
   { name: 'AGENT ACTIVITY', href: '/agent-activity', icon: Activity },
   { name: 'MOCK PORTAL', href: '/mock-portal', icon: Globe },
 ];

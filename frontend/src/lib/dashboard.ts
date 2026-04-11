@@ -9,9 +9,41 @@ export interface LiveNotification {
   priority: 'low' | 'medium' | 'high';
 }
 
+export type ReviewPriority = 'low' | 'medium' | 'high';
+export type ReviewRecommendation = 'approve' | 'request_info' | 'escalate' | 'monitor';
+
+export interface ReviewQueueItem {
+  request: PARequest;
+  patient?: Patient;
+  run?: AgentRun;
+  confidenceScore: number;
+  reviewPriority: ReviewPriority;
+  recommendedAction: ReviewRecommendation;
+  reasonSummary: string;
+  reasons: string[];
+  evidence: string[];
+  missingArtifacts: string[];
+  agingHours: number;
+  requiresHumanReview: boolean;
+}
+
 function toTimestamp(value?: string): number {
   const parsed = value ? new Date(value).getTime() : Number.NaN;
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function getAgingHours(timestamp: string): number {
+  const parsed = new Date(timestamp).getTime();
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.max((Date.now() - parsed) / (1000 * 60 * 60), 0);
+}
+
+function matchesAnyLog(run: AgentRun | undefined, pattern: RegExp): boolean {
+  return !!run?.logs.some((log) => pattern.test(log));
 }
 
 export function getAgentTypeLabel(type: AgentRun['type']): string {
@@ -56,6 +88,200 @@ export function getInitials(value?: string): string {
     .join('');
 
   return letters || value.slice(0, 2).toUpperCase();
+}
+
+export function getReviewRecommendationLabel(recommendation: ReviewRecommendation): string {
+  if (recommendation === 'approve') return 'Approve For Submission';
+  if (recommendation === 'request_info') return 'Request Supporting Docs';
+  if (recommendation === 'escalate') return 'Escalate To Specialist';
+  return 'Monitor Automation';
+}
+
+export function deriveReviewQueueItem(params: {
+  request: PARequest;
+  patient?: Patient;
+  run?: AgentRun;
+}): ReviewQueueItem {
+  const { request, patient, run } = params;
+  const agingHours = getAgingHours(request.lastUpdated);
+
+  const statusBaseScore: Record<PARequest['status'], number> = {
+    approved: 93,
+    submitting: 80,
+    checking_eligibility: 76,
+    generating_request: 71,
+    pending: 66,
+    more_info_needed: 43,
+    denied: 28,
+  };
+
+  let confidenceScore = statusBaseScore[request.status];
+
+  if (request.approvalCode) confidenceScore += 6;
+  if (request.procedureCode) confidenceScore += 4;
+  else confidenceScore -= 8;
+  if (patient?.memberId) confidenceScore += 2;
+  else confidenceScore -= 8;
+  if (patient?.providerNpi) confidenceScore += 2;
+  else confidenceScore -= 5;
+  if (patient?.planName) confidenceScore += 2;
+  else confidenceScore -= 4;
+  if (run?.status === 'completed') confidenceScore += 5;
+  if (run?.status === 'failed') confidenceScore -= 16;
+  if (matchesAnyLog(run, /error|fail|retry|timeout/i)) confidenceScore -= 12;
+  if (matchesAnyLog(run, /success|submitted|approved|completed/i)) confidenceScore += 4;
+  if (request.denialReason) confidenceScore -= 18;
+  if (agingHours > 8 && request.status !== 'approved') confidenceScore -= 6;
+  if (agingHours > 24 && request.status !== 'approved') confidenceScore -= 8;
+
+  confidenceScore = clamp(Math.round(confidenceScore), 18, 98);
+
+  const reasons: string[] = [];
+  if (request.status === 'denied') {
+    reasons.push(
+      request.denialReason
+        ? `Payer denial requires specialist review: ${request.denialReason}`
+        : 'Payer returned a denial that should be reviewed before resubmission.'
+    );
+  }
+  if (request.status === 'more_info_needed') {
+    reasons.push('The payer requested additional documentation before the case can proceed.');
+  }
+  if (run?.status === 'failed') {
+    reasons.push('The latest automation run failed and needs a human decision before retrying.');
+  } else if (matchesAnyLog(run, /error|fail|retry|timeout/i)) {
+    reasons.push('Automation logs show instability or incomplete data capture.');
+  }
+  if (agingHours > 24 && request.status !== 'approved' && request.status !== 'denied') {
+    reasons.push(`The case has been waiting ${Math.round(agingHours)} hours since the last update.`);
+  }
+  if (!patient?.providerNpi) {
+    reasons.push('Rendering provider details are incomplete in the current chart snapshot.');
+  }
+  if (!patient?.planName) {
+    reasons.push('Plan-level coverage detail is missing from the patient record.');
+  }
+  if (!request.procedureCode) {
+    reasons.push('Procedure or diagnosis coding is incomplete for reviewer sign-off.');
+  }
+  if (reasons.length === 0) {
+    reasons.push(
+      confidenceScore >= 85
+        ? 'Automation captured the expected coverage and submission signals.'
+        : 'This case should be reviewed before advancing to the next workflow step.'
+    );
+  }
+
+  const missingArtifacts = [
+    request.status === 'more_info_needed' ? 'Supporting chart notes or clinical attachments' : null,
+    request.denialReason && /step/i.test(request.denialReason) ? 'Step-therapy or treatment history' : null,
+    !patient?.planName ? 'Plan benefit details' : null,
+    !patient?.providerNpi ? 'Rendering provider NPI / service location' : null,
+    !request.procedureCode ? 'Procedure and diagnosis coding' : null,
+    run?.status === 'failed' ? 'Clean rerun after failed automation' : null,
+  ].filter(Boolean) as string[];
+
+  const evidence = [
+    patient?.insuranceProvider ? `${patient.insuranceProvider} coverage on file` : null,
+    patient?.planName ? `Plan: ${patient.planName}` : null,
+    patient?.memberId ? `Member ID ${patient.memberId}` : null,
+    patient?.providerName ? `Ordering provider ${patient.providerName}` : null,
+    request.approvalCode ? `Approval code ${request.approvalCode}` : null,
+    run ? `${getAgentTypeLabel(run.type)} ${run.status}` : null,
+    run?.logs[run.logs.length - 1] ? run.logs[run.logs.length - 1] : null,
+  ].filter(Boolean) as string[];
+
+  let recommendedAction: ReviewRecommendation = 'monitor';
+  if (request.status === 'denied' || run?.status === 'failed' || confidenceScore < 55) {
+    recommendedAction = 'escalate';
+  } else if (
+    request.status === 'more_info_needed' ||
+    (missingArtifacts.length > 0 && confidenceScore < 72)
+  ) {
+    recommendedAction = 'request_info';
+  } else if (
+    confidenceScore >= 84 &&
+    ['pending', 'checking_eligibility', 'generating_request', 'submitting'].includes(request.status)
+  ) {
+    recommendedAction = 'approve';
+  }
+
+  let reviewPriority: ReviewPriority = 'low';
+  if (
+    request.status === 'denied' ||
+    run?.status === 'failed' ||
+    agingHours > 24 ||
+    confidenceScore < 55
+  ) {
+    reviewPriority = 'high';
+  } else if (
+    request.status === 'more_info_needed' ||
+    agingHours > 8 ||
+    confidenceScore < 72
+  ) {
+    reviewPriority = 'medium';
+  }
+
+  const requiresHumanReview =
+    request.status === 'denied' ||
+    request.status === 'more_info_needed' ||
+    run?.status === 'failed' ||
+    agingHours > 12 ||
+    confidenceScore < 78;
+
+  return {
+    request,
+    patient,
+    run,
+    confidenceScore,
+    reviewPriority,
+    recommendedAction,
+    reasonSummary: reasons[0],
+    reasons,
+    evidence,
+    missingArtifacts,
+    agingHours,
+    requiresHumanReview,
+  };
+}
+
+export function buildReviewQueue(params: {
+  requests: PARequest[];
+  patients: Patient[];
+  agentRuns: AgentRun[];
+}): ReviewQueueItem[] {
+  const patientById = new Map(params.patients.map((patient) => [patient.id, patient]));
+  const latestRunByPatient = new Map<string, AgentRun>();
+
+  for (const run of [...params.agentRuns].sort((a, b) => toTimestamp(b.completedAt || b.startedAt) - toTimestamp(a.completedAt || a.startedAt))) {
+    if (!latestRunByPatient.has(run.patientId)) {
+      latestRunByPatient.set(run.patientId, run);
+    }
+  }
+
+  const priorityWeight: Record<ReviewPriority, number> = {
+    high: 3,
+    medium: 2,
+    low: 1,
+  };
+
+  return params.requests
+    .map((request) =>
+      deriveReviewQueueItem({
+        request,
+        patient: patientById.get(request.patientId),
+        run: latestRunByPatient.get(request.patientId),
+      })
+    )
+    .sort((a, b) => {
+      if (priorityWeight[a.reviewPriority] !== priorityWeight[b.reviewPriority]) {
+        return priorityWeight[b.reviewPriority] - priorityWeight[a.reviewPriority];
+      }
+      if (a.confidenceScore !== b.confidenceScore) {
+        return a.confidenceScore - b.confidenceScore;
+      }
+      return toTimestamp(b.request.lastUpdated) - toTimestamp(a.request.lastUpdated);
+    });
 }
 
 export function buildLiveNotifications(params: {
