@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { API_BASE, api } from './api';
 import { AgentRun, ApiHealth, EligibilityResult, PARequest, Patient } from './types';
+import { useConvexPARequests, ConvexPARecord } from './useConvexPA';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -32,6 +33,8 @@ export interface PADashboardData {
   lastUpdatedAt?: string;
   health: ApiHealth;
   isDemoMode: boolean;
+  /** True when a Convex real-time subscription is active */
+  isLive: boolean;
   patients: Patient[];
   eligibilityResults: EligibilityResult[];
   paRequests: PARequest[];
@@ -57,7 +60,7 @@ function computeMetrics(
   patients: Patient[],
 ): Omit<
   PADashboardData,
-  'loading' | 'lastUpdatedAt' | 'health' | 'isDemoMode' | 'patients' | 'eligibilityResults' | 'paRequests' | 'agentRuns' | 'refreshData'
+  'loading' | 'lastUpdatedAt' | 'health' | 'isDemoMode' | 'isLive' | 'patients' | 'eligibilityResults' | 'paRequests' | 'agentRuns' | 'refreshData'
 > {
   const totalPAs = paRequests.length;
   const approvedCount = paRequests.filter((pa) => pa.status === 'approved').length;
@@ -109,6 +112,43 @@ function computeMetrics(
   };
 }
 
+/**
+ * Overlay real-time Convex PA statuses onto REST-polled PA requests.
+ * Matches by patientId ↔ mrn. When a Convex record has a newer updatedAt,
+ * its status, confidenceScore, and reviewFields take precedence.
+ */
+function mergeConvexPAData(
+  restRequests: PARequest[],
+  convexRecords: ConvexPARecord[] | undefined,
+): PARequest[] {
+  if (!convexRecords || convexRecords.length === 0) return restRequests;
+
+  const convexByMrn = new Map<string, ConvexPARecord>();
+  for (const record of convexRecords) {
+    const existing = convexByMrn.get(record.mrn);
+    if (!existing || record.updatedAt > existing.updatedAt) {
+      convexByMrn.set(record.mrn, record);
+    }
+  }
+
+  return restRequests.map((request) => {
+    const convex = convexByMrn.get(request.patientId);
+    if (!convex) return request;
+
+    const restUpdated = new Date(request.lastUpdated).getTime();
+    if (Number.isFinite(restUpdated) && convex.updatedAt <= restUpdated) return request;
+
+    return {
+      ...request,
+      status: (convex.status as PARequest['status']) ?? request.status,
+      confidenceScore: convex.confidenceScore ?? request.confidenceScore,
+      requiresHumanReview: convex.requiresHumanReview ?? request.requiresHumanReview,
+      reviewFields: convex.reviewFields ?? request.reviewFields,
+      lastUpdated: new Date(convex.updatedAt).toISOString(),
+    };
+  });
+}
+
 export function usePADashboard(): PADashboardData {
   const [patients, setPatients] = useState<Patient[]>([]);
   const [eligibilityResults, setEligibilityResults] = useState<EligibilityResult[]>([]);
@@ -119,6 +159,9 @@ export function usePADashboard(): PADashboardData {
   const [loading, setLoading] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string>();
   const mountedRef = useRef(true);
+
+  // Real-time Convex subscription (no-op when VITE_CONVEX_URL is unset)
+  const { data: convexPA, isLive } = useConvexPARequests();
 
   const fetchData = useCallback(async () => {
     const [patientsResult, eligibilityResult, paResult, runsResult, healthResult] = await Promise.allSettled([
@@ -169,9 +212,15 @@ export function usePADashboard(): PADashboardData {
     };
   }, [fetchData]);
 
+  // Merge real-time Convex data with REST-polled data
+  const mergedPARequests = useMemo(
+    () => mergeConvexPAData(paRequests, convexPA),
+    [paRequests, convexPA],
+  );
+
   const computed = useMemo(
-    () => computeMetrics(paRequests, agentRuns, patients),
-    [agentRuns, paRequests, patients]
+    () => computeMetrics(mergedPARequests, agentRuns, patients),
+    [agentRuns, mergedPARequests, patients]
   );
 
   return {
@@ -179,9 +228,10 @@ export function usePADashboard(): PADashboardData {
     lastUpdatedAt,
     health,
     isDemoMode,
+    isLive,
     patients,
     eligibilityResults,
-    paRequests,
+    paRequests: mergedPARequests,
     agentRuns,
     refreshData: fetchData,
     ...computed,
